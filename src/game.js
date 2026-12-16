@@ -1,0 +1,483 @@
+import {Match,STEP,clamp} from './match.js'
+import {current,validateGear,gearList,hasSlot,firstSlot,EMPTY_SLOT} from './gear.js'
+import {nearby} from './supplies.js'
+import {settings as s,$,toast,enableAudio,fx,syncMusic,updateMatchAudio,playImpact,resultCue} from './settings.js'
+import {lobby,initMenu,closeDialog,back,modal,armory,pauseMenu,finish} from './menu.js'
+import {View} from './view.js'
+import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
+import {resetStreaks} from './streak.js'
+import {RESPAWN} from './rules.js'
+import {getMap} from './maps.js'
+import {MouseLook} from './look-input.js'
+import {INTERMISSION,tally,outcomeFor} from './rounds.js'
+import {roundBreak} from './results.js'
+import {RoomTimeline} from './lan-sync.js'
+import {EXPLOSION_SECONDS,fadeExplosions} from './utility.js'
+
+const canvas=$('world')
+let view,sim,socket,state,me,myId,life,inventoryVersion,frame,last=0,acc=0,age=0,sendTimer=0,joinTimer
+let playing=false,paused=false,locked=false,waiting=false,touch=false
+let yaw=0,pitch=0,slot=0,fire=false,tap=false,aim=false,reload=false,jump=false,tab=false
+let stickX=0,stickY=0
+const keys=new Set()
+const singleFire=new Set()
+const mouse=new MouseLook(look)
+const timeline=new RoomTimeline()
+const heldPads=new Set()
+let press=0,activeRound=0
+const live=()=>playing&&!paused&&!state?.intermission&&me&&me.hp>0
+const syncHearing=()=>updateMatchAudio(live()&&!state.finished?me:null,state?.clouds,yaw,view?.level)
+document.addEventListener('visibilitychange',syncHearing)
+function pressFire(){
+  if(live()&&!fire){press++;fire=tap=true}
+}
+function toggleMode(){
+  if(!live())return
+  const w=current(me)
+  if(w.mode!=='auto'){
+    if(w.mode)toast('此装备仅支持单发')
+    return
+  }
+  if(singleFire.has(w.id))singleFire.delete(w.id)
+  else singleFire.add(w.id)
+  fx('click')
+  sendTimer=0
+}
+function clearInput(){
+  mouse.reset()
+  for(const cancel of heldPads)cancel()
+  keys.clear()
+  fire=tap=aim=jump=reload=tab=false
+  stickX=stickY=0
+  $('stick').firstElementChild.style.transform=''
+  $('scores').hidden=true
+}
+function lock(){
+  if(touch||document.pointerLockElement===canvas)return
+  try{
+    const ok=canvas.requestPointerLock()
+    ok?.catch(()=>{if(playing&&!paused)toast('点击画面锁定鼠标，也可按住鼠标拖动视角')})
+  }catch{toast('按住鼠标拖动视角，按 P 打开菜单')}
+}
+function unlock(){
+  mouse.reset()
+  locked=false
+  if(document.pointerLockElement)document.exitPointerLock()
+}
+function pause(forGear=false) {
+  if(!playing||paused)return
+  paused=true;clearInput();unlock()
+  syncHearing()
+  if(socket&&me)send({type:'input',round:state.round,life:me.life,...input()})
+  if(forGear)armory(true)
+  else pauseMenu()
+}
+function resume(){
+  if(!playing)return
+  paused=false;closeDialog();last=performance.now();lock()
+  syncHearing()
+}
+function leave(){
+  playing=waiting=paused=false
+  clearRound()
+  syncHearing()
+  resetStreaks()
+  $('toast').hidden=true
+  clearTimeout(joinTimer);cancelAnimationFrame(frame)
+  if(socket){socket.onclose=socket.onmessage=null;socket.close();socket=null}
+  unlock();clearInput();closeDialog()
+  timeline.reset()
+  sim=state=me=null
+  $('game').hidden=true
+  $('backdrop').hidden=$('lobby').hidden=false
+  syncMusic()
+  $('start').disabled=false
+}
+function equip(gear){
+  const next=validateGear(gear)
+  if(sim)me.next=next
+  else send({type:'gear',...next})
+}
+function interact(action){
+  if(!live())return
+  const list=action==='take'?state.loot:state.stations
+  const target=action==='drop'?undefined:shownTarget(action,me)??nearby(me,list,view.level)?.id
+  if(action!=='drop'&&target===undefined){
+    inventoryNotice(action==='take'?'请靠近地面装备':'请靠近绿色补给站')
+    return
+  }
+  const message={type:'interact',round:state.round,action,target,life,version:inventoryVersion,slot:me.slot}
+  if(sim){
+    const result=sim.interact(myId,message)
+    sync()
+    if(result)inventoryNotice(result)
+  }else send(message)
+}
+function start(replay){
+  if(playing||waiting)return
+  $('toast').hidden=true
+  if(lobby.mode&&location.protocol==='file:'){
+    modal('lan-help','启动局域网对战',
+      '<p>1. 房主双击游戏目录中的「启动局域网.cmd」，保留命令行窗口。<br><br>2. 所有玩家连入同一个网络，用浏览器打开窗口中显示的 LAN 地址。<br><br>3. 在对战模式中选择局域网，输入相同房间码后开始对战。空位会由 AI 补齐。</p><button class="primary" data-action="close">返回大厅</button>',{})
+    return
+  }
+  enableAudio()
+  try{
+    view??=new View(s)
+  }catch(e){
+    console.error(e)
+    return toast('无法启动 3D 画面，请在支持 WebGL 2 的浏览器中开启硬件加速')
+  }
+  view.reset()
+  timeline.reset()
+  clearRound()
+  resetHud()
+  clearInput()
+  singleFire.clear()
+  touch=matchMedia('(pointer:coarse)').matches
+  $('touch').hidden=!touch
+  $('start').disabled=true
+  age=acc=life=sendTimer=0
+  myId=null
+  const config={name:s.name,...validateGear(s),difficulty:replay?.difficulty??s.difficulty,room:lobby.room,
+    mapId:getMap(replay?.mapId??s.mapId).id,bonusRule:replay?.bonusRule??s.bonusRule,roundCount:replay?.roundCount??s.roundCount}
+  if(lobby.mode){
+    waiting=true
+    modal('joining','正在加入房间','<p>局域网　·　#'+lobby.room+'</p><button class="plain" data-action="close">取消</button>',{close:leave})
+    try{
+      socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/play')
+    }catch{leave();toast('无法连接，请检查局域网地址');return}
+    joinTimer=setTimeout(()=>{if(waiting){leave();toast('连接超时，请检查房主服务是否开启')}},7000)
+    socket.onopen=()=>send({type:'join',...config})
+    socket.onclose=e=>{if(playing||waiting){leave();toast(e.reason||'与房主的连接已断开')}}
+    socket.onmessage=e=>{
+      const data=JSON.parse(e.data)
+      if(data.type==='ready'){myId=data.id;return}
+      if(data.type==='inventory'){
+        if(data.life===life)inventoryNotice(data.message)
+        return
+      }
+      if(myId===null||!timeline.accept(data,performance.now()))return
+      state=data
+      if(waiting&&!begin())return
+      sync()
+      if(data.finished)end()
+    }
+  }else{
+    sim=Match.fromSettings(config)
+    myId=sim.join(config).id
+    state=sim
+    if(begin())sync()
+  }
+}
+function begin(){
+  const level=getMap(state.mapId)
+  try{view.setMap(level.id)}
+  catch(e){
+    console.error(e)
+    leave();toast('地图加载失败，请重新选择地图')
+    return false
+  }
+  waiting=false;playing=true;paused=false
+  clearTimeout(joinTimer)
+  closeDialog()
+  $('backdrop').hidden=$('lobby').hidden=true
+  syncMusic()
+  $('game').hidden=false
+  $('game').dataset.map=level.id
+  if(lobby.mode&&(level.id!==getMap(s.mapId).id||state.roundCount!==s.roundCount)){
+    toast('已跟随房间设置 · '+level.name+' · '+state.roundCount+' 局')
+  }
+  last=performance.now()
+  lock()
+  frame=requestAnimationFrame(run)
+  return true
+}
+function clearRound(){
+  activeRound=0
+  resultCue()
+  $('roundBreak').hidden=$('roundStatus').hidden=true
+  $('roundBreak').replaceChildren()
+  $('game').classList.remove('series','between')
+}
+function syncRound(){
+  const panel=$('roundBreak')
+  if(state.round!==activeRound){
+    if(activeRound){
+      clearInput()
+      resetHud()
+      view.reset()
+      resultCue()
+      sendTimer=life=0
+    }
+    activeRound=state.round
+    panel.hidden=true
+    panel.replaceChildren()
+    $('game').classList.remove('between')
+    $('game').classList.add('series')
+    const {wins}=tally(state.rounds)
+    $('roundStatus').hidden=false
+    $('roundNo').textContent='第 '+state.round+' / '+state.roundCount+' 局'
+    $('blueWins').textContent=wins[0]+' 胜'
+    $('redWins').textContent=wins[1]+' 胜'
+  }
+  if(!state.intermission)return
+  if(panel.hidden){
+    clearInput()
+    resetHud()
+    // Preserve the closing shot without replaying its feedback on a late
+    // join. The score and input are already locked for the intermission.
+    for(const e of [...(state.traces??[]),...state.events]){
+      if(e.type==='shot'&&e.paths)view.shot(state.players[e.id],e,false,state.frame?e.tick*STEP:undefined,true)
+    }
+    if(!paused)view.draw(state,me,0,me.yaw,me.pitch)
+    const outcome=outcomeFor(state.score,me.team)
+    panel.dataset.result=outcome
+    panel.innerHTML=roundBreak(state,me,outcome)
+    panel.hidden=false
+    $('game').classList.add('between')
+    if(!paused)resultCue(outcome)
+  }
+  // The authoritative countdown also works for a late join or a paused
+  // local game. No independent timeout can advance or restart the match.
+  const seconds=String(Math.ceil(state.intermission-1e-9))
+  if($('roundSeconds').textContent!==seconds)$('roundSeconds').textContent=seconds
+  panel.style.setProperty('--remaining',state.intermission/INTERMISSION)
+}
+function sync(){
+  me=state.players[myId]
+  if(state.roundCount>1)syncRound()
+  if(life!==me.life){
+    life=me.life
+    inventoryVersion=me.inventoryVersion
+    press=0
+    yaw=me.yaw;pitch=me.pitch;slot=me.slot
+    clearInput()
+  }
+  if(inventoryVersion!==me.inventoryVersion){
+    inventoryVersion=me.inventoryVersion
+    slot=me.slot
+    fire=tap=aim=reload=false
+    sendTimer=0
+  }
+  if(!hasSlot(me,slot))slot=firstSlot(me)
+  syncHearing()
+  if(state.intermission){
+    state.events.length=0
+    return
+  }
+  for(const e of state.traces||[])view.shot(state.players[e.id],e,false,e.tick*STEP,true)
+  for(const e of state.events){
+    const elapsed=state.frame?(state.tick-e.tick)*STEP:0
+    if((elapsed>.35||paused)&&e.type!=='streak'&&e.type!=='hit'){
+      if(e.type==='shot'&&e.paths)view.shot(state.players[e.id],e,false,e.tick*STEP,true)
+      continue
+    }
+    if(e.type==='bounce'){
+      if(live())playImpact(e,me,yaw,view.level)
+    }else{
+      onEvent(e,state,me,view)
+      if(e.paths&&live())playImpact(e,me,yaw,view.level)
+    }
+  }
+  state.events.length=0
+}
+function end(){
+  if(!playing)return
+  playing=paused=false;clearInput();unlock()
+  syncHearing()
+  if(socket){socket.onmessage=socket.onclose=null;socket.close();socket=null}
+  // Hold the last frame long enough for a final elimination to play out.
+  // Only the presentation clock runs; match points and timers are final.
+  const newest=Math.max(...state.players.filter(p=>p.hp<=0).map(p=>p.spawnIn))
+  let remaining=1.12-(RESPAWN-newest)
+  for(const e of state.explosions||[])remaining=Math.max(remaining,EXPLOSION_SECONDS[e.kind]-e.age)
+  if(lobby.dialog||remaining<=0)return finish(state,me)
+  cancelAnimationFrame(frame)
+  last=performance.now()
+  function outro(ms){
+    const dt=clamp((ms-last)/1000,0,.15)
+    last=ms
+    remaining-=dt
+    if(state.frame)state.tick+=dt/STEP
+    for(const p of state.players)if(p.hp<=0)p.spawnIn=Math.max(0,p.spawnIn-dt)
+    if(state.explosions)fadeExplosions(state.explosions,dt)
+    const vision=view.draw(state,me,dt,yaw,pitch)
+    hud(state,me,dt,false,10,touch,vision)
+    $('respawn').hidden=true
+    if(remaining>0)frame=requestAnimationFrame(outro)
+    else finish(state,me)
+  }
+  frame=requestAnimationFrame(outro)
+}
+function send(data){if(socket?.readyState===1)socket.send(JSON.stringify(data))}
+function input(){
+  const x=Number(keys.has('KeyD'))-Number(keys.has('KeyA'))+stickX
+  const z=Number(keys.has('KeyS'))-Number(keys.has('KeyW'))+stickY
+  const cos=Math.cos(yaw),sin=Math.sin(yaw)
+  return {x:x*cos+z*sin,z:-x*sin+z*cos,yaw,pitch,fire:fire||tap,press,version:inventoryVersion,
+    single:singleFire.has(gearList(me)[slot]),aim,slot,reload,jump:jump||keys.has('Space'),walk:keys.has('ShiftLeft')||keys.has('ShiftRight')}
+}
+function run(ms){
+  if(!playing)return
+  const dt=clamp((ms-last)/1000,0,.15)
+  last=ms
+  if(!paused){
+    age+=dt
+    if(sim){
+      acc+=dt
+      while(acc>=STEP&&!sim.finished){
+        if(live())sim.inputs[myId]=input()
+        sim.tick();sync()
+        acc-=STEP;tap=reload=jump=false
+      }
+    }else if(!state.intermission){
+      sendTimer-=dt
+      if(sendTimer<=0||tap||reload||jump){
+        send({type:'input',round:state.round,life:me.life,...input()})
+        sendTimer=1/60;tap=jump=reload=false
+      }
+    }
+    if(state.intermission>INTERMISSION-.75){
+      view.draw(state,me,dt,yaw,pitch)
+    }else if(!state.intermission){
+      const shown=timeline.sample(ms)??state
+      const player=shown.players[myId]
+      const vision=view.draw(shown,player,dt,yaw,pitch)
+      hud(shown,player,dt,tab,age,touch,vision)
+    }
+    if(state.finished){end();return}
+  }
+  frame=requestAnimationFrame(run)
+}
+function look(x,y){
+  const k=.0021*s.sensitivity/100/(aim?current(me).zoom:1)
+  yaw-=x*k
+  pitch=clamp(pitch-y*k,-1.48,1.48)
+}
+function cycle(dir){
+  if(slot===EMPTY_SLOT)return
+  for(let n=1;n<=EMPTY_SLOT;n++){
+    const next=(slot+dir*n+EMPTY_SLOT)%EMPTY_SLOT
+    if(hasSlot(me,next)){slot=next;return}
+  }
+}
+document.addEventListener('pointerlockchange',()=>{
+  mouse.reset()
+  const prior=locked
+  locked=document.pointerLockElement===canvas
+  if(prior&&!locked&&playing&&!paused)pause()
+  if(locked&&(!playing||paused))unlock()
+})
+document.addEventListener('pointermove',e=>{
+  if(live()&&!touch&&locked&&document.pointerLockElement===canvas)mouse.collect(e)
+})
+document.addEventListener('mousemove',e=>{
+  if(!live()||touch||document.hidden)return
+  if(document.pointerLockElement===canvas){
+    if(locked)mouse.lockedMove(e)
+  }else if(!locked)mouse.dragMove(e)
+})
+canvas.addEventListener('mousedown',e=>{
+  if(!live()||touch)return
+  if(!locked){
+    if(e.button===0||e.button===2)mouse.beginDrag(e)
+    lock()
+  }
+  if(e.button===0)pressFire()
+  if(e.button===2)aim=true
+})
+document.addEventListener('mouseup',e=>{
+  if(!locked&&!(e.buttons&3))mouse.reset()
+  if(e.button===0)fire=false
+  if(e.button===2)aim=false
+})
+canvas.addEventListener('contextmenu',e=>e.preventDefault())
+canvas.addEventListener('wheel',e=>{
+  if(live())cycle(e.deltaY>0?1:-1)
+},{passive:true})
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+    if(e.repeat)return
+    if(lobby.dialog)back()
+    else if(playing)pause()
+    return
+  }
+  if(!playing||paused)return
+  if(['Space','Tab','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault()
+  if(e.repeat)return
+  keys.add(e.code)
+  if(e.code==='KeyP')return pause()
+  if(e.code==='KeyB')return pause(true)
+  if(e.code==='Tab')tab=true
+  if(!live())return
+  if(e.code==='KeyE')return interact('take')
+  if(e.code==='KeyF')return interact('refill')
+  if(e.code==='KeyG')return interact('drop')
+  if(e.code==='KeyV')toggleMode()
+  if(e.code==='KeyR')reload=true
+  if(e.code==='Space')jump=true
+  if(/^Digit[1-6]$/.test(e.code)){
+    const n=Number(e.code.slice(-1))-1
+    if(hasSlot(me,n))slot=n
+    else inventoryNotice('该栏为空，请拾取装备')
+  }
+})
+document.addEventListener('keyup',e=>{
+  keys.delete(e.code)
+  if(e.code==='Tab')tab=false
+})
+window.addEventListener('blur',()=>{if(playing&&!paused)pause()})
+window.addEventListener('resize',()=>mouse.reset())
+document.addEventListener('visibilitychange',()=>mouse.reset())
+document.addEventListener('mouseleave',()=>{if(!locked)mouse.reset()})
+function pad(el,down,move,up){
+  let pointer=null
+  function cancel(){
+    const id=pointer
+    pointer=null
+    heldPads.delete(cancel)
+    if(el.hasPointerCapture(id))el.releasePointerCapture(id)
+    up?.()
+  }
+  el.addEventListener('pointerdown',e=>{
+    if(pointer!==null||!touch||!live()||e.pointerType==='mouse')return
+    e.preventDefault()
+    el.setPointerCapture(e.pointerId)
+    heldPads.add(cancel)
+    pointer=e.pointerId;down(e)
+  })
+  el.addEventListener('pointermove',e=>{if(e.pointerId===pointer)move?.(e)})
+  for(const event of ['pointerup','pointercancel','lostpointercapture']){
+    el.addEventListener(event,e=>{if(e.pointerId===pointer)cancel()})
+  }
+}
+function lookPad(el,down,up){
+  // Each captured finger has its own origin, even with two simultaneous drags.
+  let px,py
+  function track(e){px=e.clientX;py=e.clientY}
+  pad(el,e=>{track(e);down?.()},e=>{
+    if(live())look((e.clientX-px)*2.15,(e.clientY-py)*2.15)
+    track(e)
+  },up)
+}
+function steer(e){
+  const b=$('stick').getBoundingClientRect(),r=b.width*.35
+  const x=e.clientX-b.left-b.width/2,y=e.clientY-b.top-b.height/2
+  const f=Math.max(r,Math.hypot(x,y))
+  stickX=x/f;stickY=y/f
+  $('stick').firstElementChild.style.transform='translate('+stickX*r+'px,'+stickY*r+'px)'
+}
+pad($('stick'),steer,steer,()=>{stickX=stickY=0;$('stick').firstElementChild.style.transform=''})
+lookPad(canvas)
+lookPad($('fire'),pressFire,()=>fire=false)
+pad($('fireMode'),toggleMode)
+pad($('aim'),()=>aim=!aim)
+pad($('reload'),()=>reload=true)
+pad($('swap'),()=>cycle(1))
+pad($('jump'),()=>jump=true)
+pad($('dropAction'),()=>interact('drop'))
+pad($('lootAction'),()=>interact('take'))
+pad($('refillAction'),()=>interact('refill'))
+$('touchPause').onclick=()=>pause()
+initMenu({start,leave,equip,resume,resize:()=>view?.resize(s),rule:()=>state?.bonusRule??s.bonusRule})

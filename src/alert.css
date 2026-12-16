@@ -1,0 +1,8 @@
+#damage{opacity:0;pointer-events:none;background:radial-gradient(ellipse closest-side,#ff070000 55%,#ef190e33 99%,#de110994 145%);color:white}
+#damage .halo{position:absolute;left:50%;top:50%;width:clamp(126px,32vmin,370px);height:auto;aspect-ratio:1;transform:translate(-50%,-50%);filter:drop-shadow(0 0 7px #f00)}
+#damage .halo:before,#damage .halo:after{content:"";position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(from -23deg,#ff3122 0 46deg,transparent 46deg 90deg);mask:radial-gradient(circle,transparent 50%,#0009 56%,#000 60% 62%,transparent 63%)}
+#damage .halo:after{transform:rotate(45deg);mask:radial-gradient(circle,transparent 58%,#000 59% 60%,transparent 62%);opacity:.53}
+#damage.danger{background:radial-gradient(ellipse closest-side,transparent 27%,#fd291b30 65%,#d9110b9c 102%,#7c0002ed 151%)}
+#damage strong{position:absolute;top:72%;left:50%;transform:translate(-50%,-50%);padding:4px 14px;font:bold clamp(14px,2.2vmin,20px) "Microsoft YaHei",sans-serif;letter-spacing:.16em;background:#a90d0abf;border-inline:3px solid #ff7667;text-shadow:0 0 5px #850000}
+#damage.danger .halo:before{background:repeating-conic-gradient(from -33deg,#ff2e16 0 66deg,transparent 66deg 90deg)}
+@media(prefers-reduced-motion:reduce){#damage{transition:opacity .24s}}

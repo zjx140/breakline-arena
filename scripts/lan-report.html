@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>越界行动 · 局域网同步实测</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--accent:#ffcd68;--line:#294058;--muted:#a4b8cc;--panel:#102035}
+body{margin:0;background:radial-gradient(ellipse at 84% 10%,#17345066,transparent 52%),#081422;color:#eff6ff;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
+main{width:min(1180px,93%);margin:auto;padding:20px 0 38px}
+header,.brand,.headline,.switches,.toolbar,.toolbar div,.stage-label,.caption,.row,.summary{display:flex;align-items:center}
+header{justify-content:space-between;padding:0 0 14px;border-bottom:1px solid var(--line)}
+.brand{gap:10px;font:italic 950 19px Arial;letter-spacing:-.4px}
+.brand svg{width:35px}
+header small{color:var(--muted);font-size:13px;letter-spacing:1px}
+h1,h2,p,figure{margin:0}
+.headline{justify-content:space-between;margin:23px 0 18px;gap:15px}
+h1{font-size:clamp(23px,2.6vw,33px);letter-spacing:.04em;line-height:1.22;font-weight:900}
+h1:before{content:"";display:inline-block;width:6px;background:#ff7836;height:.91em;margin:0 13px -.02em 3px;transform:skew(-10deg)}
+.switches{gap:6px}
+button{font:inherit;cursor:pointer;color:inherit;background:none;border:0;line-height:1.3}
+button:focus-visible{outline:2px solid #6ee9ff;outline-offset:2px}
+.switches button{padding:10px 19px;background:#10243a;border:1px solid var(--line);font-weight:700}
+.switches button[aria-pressed=true]{color:#071322;background:var(--accent);border-color:var(--accent)}
+.switches button:hover{border-color:var(--accent)}
+.layout{display:grid;grid-template-columns: minmax(0,1fr) 324px;gap:18px}
+figure,aside{background:var(--panel);border:1px solid var(--line);min-width:0}
+.stage{width:100%;aspect-ratio:1.6;position:relative;overflow:hidden;isolation:isolate;background:#061120}
+.stage img{position:absolute;inset:0;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
+#active{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+.stage-label{position:absolute;left:14px;top:14px;gap:9px;font-size:13px;background:#081321db;border-left:3px solid var(--accent);padding:6px 11px;pointer-events:none}
+#cut{position:absolute;background:white;left:var(--split);top:0;bottom:0;width:2px;box-shadow:0 0 6px #01162f;pointer-events:none}
+#cut:after{content:"↔";position:absolute;top:50%;transform:translate(-47%,-50%);font:700 20px/32px Arial;width:32px;text-align:center;border-radius:50%;background:white;color:#0f233b}
+#slider{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:ew-resize;touch-action:pan-y;margin:0}
+.stage:focus-within{outline:2px solid white;outline-offset:-3px}
+.toolbar{padding:12px 16px;justify-content:space-between;gap:10px}
+.toolbar div{gap:6px}
+.toolbar button{white-space:nowrap;padding:7px 12px;border:1px solid #486583;color:#daebfa;font-size:13px;font-weight:bold}
+.toolbar button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.toolbar small{color:var(--muted)}
+aside{display:flex;flex-direction:column;padding:17px}
+.caption{justify-content:space-between;gap:12px;margin-bottom:8px}
+h2{font-size:16px;font-weight:800}
+.caption span{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.row{width:100%;padding:8px;gap:10px;border:1px solid transparent;text-align:left}
+.row img{width:87px;aspect-ratio:1.6;object-fit:cover}
+.row span{min-width:0;flex:1;font-size:14px;font-weight:bold}
+.row span small{display:block;margin-top:4px;color:#95aabd;font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
+.row em{font-size:12px;color:#76e6be;white-space:nowrap;font-style:normal}
+.row[data-i="3"] em{color:#b3c2d0}
+.row[aria-pressed=true]{background:#19314b;border-color:var(--accent)}
+.row:hover{background:#18334d}
+.note{border-top:1px solid var(--line);line-height:1.7;font-size:13px;color:#c3d3e3;padding-top:13px;margin-top:auto}
+#explain{color:#acbfd2;margin:13px 0 24px;font-size:13px}
+.summary{gap:20px;padding:19px 22px;background:#0f2238;border-left:3px solid #4cd4fb;flex-wrap:wrap}
+.summary p{max-width:435px;font-size:13px;color:var(--muted);margin-top:5px}
+.summary>div:first-child{flex:1;min-width:245px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;flex:1}
+.metrics div{text-align:center;border-left:1px solid #35506a}
+.metrics b{display:block;font:bold 27px/1.4 Arial;font-variant-numeric:tabular-nums}
+.metrics small{font-size:12px;color:var(--muted)}
+footer{margin-top:14px;font-size:12px;color:#92a9bf}
+@media(max-width:930px){
+  .layout{grid-template-columns:minmax(0,1fr);gap:10px}
+  #roles{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+  .row{flex-direction:column;gap:5px;text-align:center;padding:6px 4px}
+  .row img{width:100%}
+  .row span small{display:none}
+  .note{margin-top:10px;padding-top:10px}
+  .toolbar{padding:10px}
+  .metrics{min-width:310px}
+}
+@media(max-width:670px){
+  main{width:95%;padding-top:15px}
+  header small{font-size:11px;letter-spacing:0}
+  .brand{font-size:15px;gap:5px}
+  .brand svg{width:26px}
+  .headline{align-items:stretch;flex-direction:column;margin:17px 0 12px}
+  .switches button{flex:1;padding:10px 5px}
+  aside{padding:10px 6px}
+  .caption,.note{padding-inline:5px}
+  .row{padding:4px 1px}
+  .row span,.row em{font-size:11px}
+  .stage-label{left:6px;top:6px;padding:3px 7px;font-size:11px}
+  .toolbar{justify-content:center;padding:8px}
+  .toolbar div{width:100%}
+  .toolbar button{flex:1;font-size:12px;padding:8px 5px}
+  .toolbar small{display:none}
+  .summary{padding:12px;gap:12px}
+  .metrics{min-width:240px;gap:4px}
+  .metrics div:first-child{border:0}
+  .metrics b{font-size:22px}
+  footer{line-height:1.8}
+}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><svg viewBox="0 0 54 40" aria-hidden="true"><path fill="#ff762f" d="M0 38 19 2h35l-5 9H25L11 38z"/><path fill="#fff" d="M16 38 28.5 15h19l-4.6 8.7H35L27.5 38z"/></svg>BREAKLINE</div><small>白昼港　/　五个浏览器视角</small></header>
+<div class="headline">
+  <h1>局域网同步实测</h1>
+  <div class="switches" role="group" aria-label="切换爆炸效果">
+    <button>闪光弹</button><button>烟雾弹</button><button>脉冲弹</button>
+  </div>
+</div>
+<section class="layout">
+  <figure>
+    <div class="stage" style="--split:100%">
+      <img alt="同一帧隐藏爆点" id="control"><img alt="爆点实测画面" id="active">
+      <div id="cut" hidden></div><div class="stage-label" id="caption" aria-live="polite"></div>
+      <input type="range" min="0" max="100" value="100" id="slider" aria-label="调整显示爆点的画面占比">
+    </div>
+    <figcaption class="toolbar"><div role="group" aria-label="切换对照方式">
+      <button data-cut="100">显示爆点</button><button data-cut="50">左右对照</button><button data-cut="0">隐藏爆点</button>
+    </div><small>拖动画面对比同一帧</small></figcaption>
+  </figure>
+  <aside>
+    <div class="caption"><h2>选择视角</h2><span id="stamp"></span></div>
+    <div id="roles" role="group" aria-label="视角列表"></div>
+    <p id="note" class="note"></p>
+  </aside>
+</section>
+<p id="explain">左右对照时，左侧显示爆点，右侧隐藏爆点。两侧均来自同一模拟时刻的游戏画面，不含界面和个人白屏遮罩。像素数表示爆点带来的明显变化。</p>
+<section class="summary">
+  <div><h2>完整对战核对</h2><p id="session"></p></div>
+  <div class="metrics">
+    <div><b id="aligned"></b><small>共同核对的快照</small></div>
+    <div><b id="score"></b><small>蓝队与红队战力</small></div>
+    <div><b id="duration"></b><small>实战时长</small></div>
+  </div>
+</section>
+<footer>本机 Chrome 多客户端测试，使用真实 WebSocket 连接。爆点对照采用受控场景，完整对战按正常速度运行。各设备实际显示时间会受网络和帧率影响。</footer>
+</main>
+<script>
+const {snapshots,match}=/*CAPTURES*/
+const $=id=>document.getElementById(id)
+const names=['使用者','对手','队友','隔墙玩家','中途加入']
+const notes=[
+  '爆点在四个通视视角中可见。白屏与眩晕按每个人的位置和朝向单独判定，事后入场的玩家只看到余光。',
+  '烟雾弹在落点喷出一圈气流，随后形成持续烟幕。隐藏爆点时保留烟团，便于看清爆发瞬间的变化。',
+  '青色冲击波从同一位置向外展开。隔着控制塔的玩家看不到冲击波，中途加入者看到它当前的大小。'
+]
+const buttons=[...document.querySelectorAll('.switches button')]
+const comparison=[...document.querySelectorAll('[data-cut]')]
+let effect=0,role=2
+const rows=[0,2,1,4,3].map(i=>{
+  const b=document.createElement('button')
+  b.className='row'
+  b.dataset.i=i
+  b.innerHTML='<img alt=""><span>'+names[i]+'<small></small></span><em></em>'
+  b.onclick=()=>{role=i;draw()}
+  $('roles').append(b)
+  return b
+})
+function setCut(n){
+  $('slider').value=n
+  $('active').parentElement.style.setProperty('--split',n+'%')
+  $('cut').hidden=n===0||n===100
+  comparison.forEach(b=>b.setAttribute('aria-pressed',+b.dataset.cut===n||+b.dataset.cut===50&&n>0&&n<100))
+}
+function draw(){
+  const {ms,roles}=snapshots[effect]
+  document.documentElement.style.setProperty('--accent',['#ffcf6d','#a6d5f2','#67f0ef'][effect])
+  buttons.forEach((b,i)=>b.setAttribute('aria-pressed',effect===i))
+  $('active').src=roles[role].active
+  $('control').src=roles[role].control
+  $('stamp').textContent='爆发后 '+ms+' 毫秒'
+  $('caption').textContent=names[role]+'　/　'+buttons[effect].textContent
+  $('note').textContent=notes[effect]
+  rows.forEach(b=>{
+    const i=+b.dataset.i,shot=roles[i]
+    b.setAttribute('aria-pressed',i===role)
+    b.querySelector('img').src=shot.active
+    b.querySelector('small').textContent=shot.changed.toLocaleString('zh-CN')+' 像素'
+    b.querySelector('em').textContent=shot.changed?'可见':'遮挡'
+  })
+}
+buttons.forEach((b,i)=>b.onclick=()=>{effect=i;draw()})
+comparison.forEach(b=>b.onclick=()=>setCut(+b.dataset.cut))
+$('slider').oninput=e=>setCut(+e.target.value)
+$('session').textContent='三个客户端逐帧比较了房主广播的状态，所核对的快照全部一致。其中一个客户端额外模拟了 55–83 毫秒的单向延迟。'
+$('aligned').textContent=match.aligned.toLocaleString('zh-CN')
+$('score').textContent=match.score.join(' : ')
+const seconds=Math.round(match.rounds[0].duration)
+$('duration').textContent=[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':')
+draw()
+setCut(100)
+</script>
+</body>
+</html>

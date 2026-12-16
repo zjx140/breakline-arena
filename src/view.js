@@ -1,0 +1,247 @@
+import * as T from 'three'
+import {buildArena} from './arena.js'
+import {buildLandscape} from './landscape.js'
+import {buildTravel} from './travel.js'
+import {getMap} from './maps.js'
+import {chart,drawSupplies} from './chart.js'
+import {PickupView} from './pickup-view.js'
+import {UtilityView,DazePass} from './utility-view.js'
+import {ShotView} from './shot-view.js'
+import {smokeBetween,flashVision} from './utility.js'
+import {planFall} from './fall.js'
+export {planFall}
+import {createActor, createViewModel} from './models.js'
+import {current,modsOf} from './gear.js'
+import {clearView,aimedPitch,STEP} from './match.js'
+import {RESPAWN} from './rules.js'
+const $=id=>document.getElementById(id)
+const v=new T.Vector3()
+const {smoothstep,lerp,clamp}=T.MathUtils
+
+export function fallCamera(camera,p,plan,age) {
+  const move=1-Math.pow(1-clamp(age/.83,0,1),2.5)
+  const turn=smoothstep(age,0,.51)
+  const dx=p.x+plan.dx-plan.x-.64*Math.sin(plan.yaw+plan.turn)
+  const dz=p.z+plan.dz-plan.z-.64*Math.cos(plan.yaw+plan.turn)
+  const heading=Math.atan2(dx,dz)-camera.rotation.y
+  const endPitch=-Math.atan2(2.1,Math.hypot(dx,dz))
+  const yaw=camera.rotation.y+turn*Math.atan2(Math.sin(heading),Math.cos(heading))
+  camera.position.set(p.x+plan.dx*move,lerp(camera.position.y,plan.floor+2.28,move),p.z+plan.dz*move)
+  camera.rotation.set(lerp(camera.rotation.x,endPitch,turn),yaw,0,'YXZ')
+}
+export class View {
+  constructor(settings) {
+    const renderer=this.renderer=new T.WebGLRenderer({canvas:$('world'),antialias:true,powerPreference:'high-performance'})
+    renderer.autoClear=false
+    renderer.localClippingEnabled=true
+    renderer.shadowMap.type=T.PCFShadowMap
+    this.scene=new T.Scene()
+    // The held item has its own camera. Reserve world depth precision for
+    // far walls and their trim, with room to walk right up to a facade.
+    this.camera=new T.PerspectiveCamera(70,1,.12,210)
+    this.viewCamera=new T.PerspectiveCamera(60,1,.01,5)
+    this.view=new T.Scene()
+    const light=new T.DirectionalLight(0xfff3de,2.25)
+    light.position.set(-3,6,2)
+    this.view.add(new T.HemisphereLight(0xffffff,0x8ca4c9,1.8),light)
+    this.models={}
+    this.effects=new UtilityView()
+    this.motion=window.matchMedia('(prefers-reduced-motion: reduce)')
+    this.actors=Array.from({length:10},(_,i)=>{
+      const a=createActor(+(i>=5))
+      this.scene.add(a)
+      const label=document.createElement('span')
+      $('names').append(label)
+      return {a,label,flash:0}
+    })
+    this.aim=0
+    this.kick=0
+    this.elapsed=0
+    this.resize(settings)
+    addEventListener('resize',()=>this.resize(settings))
+  }
+  setMap(id){
+    const next=getMap(id)
+    if(this.level===next)return
+    this.effects.detach()
+    this.trails?.dispose()
+    this.pickups?.dispose()
+    for(const {a} of this.actors)a.removeFromParent()
+    // Keep renderer, actors and viewmodels. Dispose only the old environment.
+    const resources=new Set()
+    this.scene.traverse(o=>{
+      if(o.geometry)resources.add(o.geometry)
+      if(o.shadow)resources.add(o.shadow)
+      if(o.material)for(const m of [o.material].flat()){
+        resources.add(m)
+        for(const value of Object.values(m))if(value?.isTexture)resources.add(value)
+        for(const u of Object.values(m.uniforms||{}))if(u.value?.isTexture)resources.add(u.value)
+      }
+    })
+    if(this.scene.background?.isTexture)resources.add(this.scene.background)
+    for(const r of resources)r.dispose()
+    this.level=null
+    this.scene=new T.Scene()
+    this.animate=next.id==='harbor'?buildArena(this.scene,next):buildLandscape(this.scene,next)
+    buildTravel(this.scene,next)
+    this.pickups=new PickupView(this.scene)
+    this.trails=new ShotView(this.scene)
+    for(const {a} of this.actors)this.scene.add(a)
+    this.level=next
+  }
+  resize(settings){
+    const aspect=innerWidth/innerHeight
+    this.renderer.shadowMap.enabled=settings.quality!==0
+    this.renderer.setPixelRatio(Math.min([.8,1.25,2][settings.quality],devicePixelRatio))
+    this.renderer.setSize(innerWidth,innerHeight,false)
+    for(const camera of [this.camera,this.viewCamera]) {
+      camera.aspect=aspect
+      camera.updateProjectionMatrix()
+    }
+    this.viewCamera.fov=aspect<1?78:60
+    this.viewCamera.updateProjectionMatrix()
+  }
+  reset(){
+    this.effects.detach()
+    this.trails?.clear()
+    this.pickups?.clear()
+    this.aim=this.kick=0
+    for(const obj of this.actors){
+      obj.life=obj.flash=0
+      obj.flashTime=undefined
+      obj.fall=null
+      obj.a.visible=false
+      obj.label.hidden=true
+    }
+  }
+  shot(p,event,self,stamp,restore=false){
+    if(!restore){
+      const actor=this.actors[p.id]
+      actor.flash=1
+      actor.flashTime=stamp
+      actor.flashSeat=p.seat
+      actor.flashLife=p.life
+      if(self)this.kick=event.kick
+    }
+    if(!event.paths)return
+    const origin=event.origin?new T.Vector3().fromArray(event.origin):new T.Vector3(p.x,p.y+1.58,p.z)
+    this.trails.shot(origin,event.paths,event.team??p.team,stamp,event.seq)
+  }
+  draw(state,me,dt,yaw,pitch) {
+    const roomTime=state.frame?state.tick*STEP:undefined
+    const t=this.elapsed=roomTime??this.elapsed+dt
+    const camera=this.camera, w=current(me)
+    const mods=modsOf(me,w)
+    this.animate?.(t)
+    this.trails.update(dt,roomTime)
+    this.pickups.update(state,me,t)
+    const targetAim=me.aim&&me.hp>0?1:0
+    this.aim+=(targetAim-this.aim)*(1-Math.exp(-23*dt))
+    if(Math.abs(targetAim-this.aim)<1e-6)this.aim=targetAim
+    camera.fov=(innerWidth<innerHeight?84:70)/(1+(w.zoom-1)*this.aim)
+    camera.updateProjectionMatrix()
+    camera.rotation.set(aimedPitch(me,pitch),yaw+me.recoilX,0,'YXZ')
+    const bob=me.climbing ? .04*Math.sin(me.y*6) : .022*Math.sin(t*16)*me.moving
+    camera.position.set(me.x,me.y+1.58+bob,me.z)
+    const own=this.actors[me.id]
+    if(me.hp<=0){
+      if(own.fall?.life!==me.life)own.fall=me.fall??planFall(me,true,state.players,this.level)
+      fallCamera(camera,me,own.fall,RESPAWN-me.spawnIn)
+    }
+    camera.updateMatrixWorld()
+    const labels=[]
+    for(const p of state.players) {
+      const obj=this.actors[p.id],{a,label}=obj
+      label.hidden=true
+      if(obj.seat!==p.seat){obj.fall=null;obj.seat=p.seat}
+      if(obj.flashSeat!==p.seat||obj.flashLife!==p.life)obj.flash=0
+      else if(obj.flashTime!==undefined)obj.flash=t<obj.flashTime?0:Math.max(0,1-15*(t-obj.flashTime))
+      const dead=p.hp<=0, age=dead?RESPAWN-p.spawnIn:-1
+      if(!dead)obj.fall=null
+      a.visible=dead?age<2.89&&(p.id!==me.id||age>.07):p.id!==me.id
+      if(!a.visible)continue
+      const pos=a.position
+      let airborne=!p.grounded
+      if(dead){
+        if(obj.fall?.life!==p.life)obj.fall=p.fall??planFall(p,false,state.players,this.level)
+        const plan=obj.fall
+        const k=smoothstep(age,.01,.46)
+        const y=Math.max(plan.floor,p.y+p.vy*age-11*age*age)
+        pos.set(lerp(p.x,plan.x,k),y,lerp(p.z,plan.z,k))
+        a.rotation.y=plan.yaw+plan.turn*k
+        airborne=y>plan.floor+.01
+      }else{
+        // The network timeline already sampled this pose. A second local
+        // smoothing pass would put the avatar behind its name and radar dot.
+        pos.set(p.x,p.y,p.z)
+        a.rotation.y=p.yaw+p.recoilX
+      }
+      obj.life=p.life
+      a.userData.update({time:t+p.id,moving:p.moving,pitch:aimedPitch(p),kind:current(p).kind,itemId:current(p).id,mods:modsOf(p),
+        armorTier:p.armorTier,climbing:!dead&&p.climbing?p.y:0,
+        flash:obj.flash,airborne,fall:age,side:obj.fall?.side})
+      obj.flash=Math.max(0,obj.flash-15*dt)
+      if(dead)continue
+      const enemy=p.team!==me.team
+      const visible=!me.blind&&!smokeBetween(state.clouds,me.x,me.y+1.58,me.z,p.x,p.y+1.5,p.z)&&
+        clearView(me.x,me.y+1.58,me.z,p.x,p.y+1.5,p.z,this.level)
+      obj.seen=visible
+      if(!visible||camera.position.distanceTo(pos)<1.3)continue
+      const screen=v.set(pos.x,pos.y+2.02,pos.z).project(camera)
+      if(screen.z>=1||screen.z<0||Math.abs(screen.x)>1||Math.abs(screen.y)>1)continue
+      label.hidden=false
+      label.className=enemy?'enemy':''
+      const text=(p.shield>0?'◇ ':enemy?'▼ ':'◆ ')+p.name
+      if(label.textContent!==text)label.textContent=text
+      const x=(screen.x+1)*innerWidth/2
+      let y=(1-screen.y)*innerHeight/2
+      while(labels.some(l=>Math.abs(l.x-x)<88&&Math.abs(l.y-y)<21))y-=22
+      labels.push({x,y})
+      label.style.transform='translate('+x+'px,'+y+'px) translate(-50%,-100%)'
+    }
+    const r=this.renderer
+    const vision=flashVision(me,this.motion.matches)
+    this.effects.render(r,this.scene,camera,state,this.level)
+    const zoom=me.hp>0&&w.kind==='sniper'&&this.aim>.82
+    $('zoom').hidden=!zoom
+    if(!zoom&&me.hp>0&&w.kind!=='empty'){
+      const key=w.id+'/'+mods.join('/')
+      const model=this.models[key]??=createViewModel(w.kind,w.id,mods)
+      if(this.held!==model){
+        if(this.held)this.view.remove(this.held)
+        this.held=model
+        this.view.add(model)
+      }
+      model.userData.update({time:t,moving:me.moving,ammoFraction:me.ammo[me.slot]/w.clip,flash:this.actors[me.id].flash,kick:this.kick,
+        reload:me.reload?1-me.reload/w.load:0,swap:Math.sin(Math.PI*Math.min(1,me.swap/.22)),aim:this.aim})
+      model.position.x=Math.min(0,(camera.aspect-1.15)*.16)
+      r.clearDepth()
+      r.render(this.view,this.viewCamera)
+    }
+    if(vision.daze>0){
+      this.daze??=new DazePass()
+      this.daze.draw(r,vision)
+    }
+    this.kick=Math.max(0,this.kick-dt*9)
+    this.actors[me.id].flash=Math.max(0,this.actors[me.id].flash-dt*15)
+    this.radar(state,me,yaw+me.recoilX)
+    return vision
+  }
+  radar(state,me,yaw) {
+    const c=$('mini').getContext('2d')
+    chart(c,this.level,false,me.y<-.25)
+    drawSupplies(c,state.stations,state.loot,me.y,state.clouds)
+    for(const p of state.players){
+      if(p.hp<=0||p===me||(p.team!==me.team&&!this.actors[p.id].seen))continue
+      c.beginPath()
+      c.fillStyle=p.team===me.team?'#6cdeff':'#ff6843'
+      c.arc(p.x,p.z,.96,0,Math.PI*2);c.fill()
+      if(Math.abs(p.y-me.y)>2){
+        c.font='bold 2.4px Arial';c.fillText(p.y>me.y?'▲':'▼',p.x+1.1,p.z+.75)
+      }
+    }
+    c.translate(me.x,me.z);c.rotate(-yaw)
+    c.fillStyle='#a8dbff4c';c.beginPath();c.moveTo(0,0);c.arc(0,0,10,-2.3,-.85);c.fill()
+    c.fillStyle='#fff';c.beginPath();c.moveTo(0,-2);c.lineTo(1.5,1.5);c.lineTo(0,.75);c.lineTo(-1.5,1.5);c.fill()
+  }
+}

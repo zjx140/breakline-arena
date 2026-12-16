@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#091a30">
+<title>越界行动 · BREAKLINE</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 44'%3E%3Cpath fill='%23ff732b' d='M0 39 18 5h30l-5 9H24L11 39zm16 0 10-20h17l-4 9h-7l-6 11z'/%3E%3C/svg%3E">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<div id="backdrop"></div>
+<section id="lobby">
+  <header>
+    <div class="brand"><svg viewBox="0 0 54 40"><path fill="#ff762f" d="M0 38 19 2h35l-5 9H25L11 38z"/><path fill="#fff" d="M16 38 28.5 15h19l-4.6 8.7H35L27.5 38z"/></svg><b>BREAKLINE</b></div>
+    <nav>
+      <button class="active" data-page="home">作战大厅</button>
+      <button data-page="armory">武器库</button>
+      <button data-page="armor">护甲</button>
+      <button data-page="career">生涯战绩</button>
+    </nav>
+    <div class="tools">
+      <button id="profile" title="修改昵称"><i class="avatar"></i><span id="nickname">先锋</span><i data-icon="edit"></i></button>
+      <button class="icon" id="sound" aria-label="音效" title="音效"><i data-icon="volume"></i></button>
+      <button class="icon" id="settings" aria-label="游戏设置" title="游戏设置"><i data-icon="settings"></i></button>
+    </div>
+  </header>
+  <main id="home">
+    <div id="hero">
+      <h1>越界行动<span></span></h1>
+      <div class="subtitle"><b>5V5</b>团队死斗<em></em><button id="chooseMap" aria-label="选择地图" title="选择地图"><i data-icon="pin"></i><span id="mapName">白昼港</span><i data-icon="down"></i></button></div>
+    </div>
+    <div id="launch">
+      <button id="mode">
+        <i data-icon="bot"></i><div><small id="modeTag">对战模式</small><strong id="modeTitle">人机对战</strong></div>
+        <span id="modeDetail">普通</span><i data-icon="down"></i>
+      </button>
+      <button id="start" class="cta"><i data-icon="play"></i><strong>开始对战</strong><span class="stripes"></span></button>
+    </div>
+  </main>
+  <footer>
+    <button id="help"><i data-icon="key"></i>操作指南</button>
+    <button id="full"><i data-icon="expand"></i><span>全屏显示</span></button>
+    <button id="music" aria-label="大厅音乐"><i data-icon="music"></i><span>大厅音乐</span><b aria-hidden="true"><em></em><em></em><em></em><em></em></b></button>
+    <button id="equipped"><i data-icon="gear"></i><span>当前配装</span><b id="gearSummary"></b><i data-icon="right"></i></button>
+    <button id="armorQuick" title="更换护甲"><i data-icon="shield"></i><b id="armorSummary"></b><i data-icon="right"></i></button>
+  </footer>
+</section>
+<section id="game" hidden>
+  <canvas id="world"></canvas>
+  <div id="hud">
+    <div id="zoom" hidden></div><div id="damage"></div><div id="names"></div>
+    <div id="target" aria-hidden="true" hidden></div>
+    <div id="radar"><canvas width="330" height="310" id="mini"></canvas><small id="location"></small>
+      <div id="stock"><small>场上</small><b>烟 <span id="smokeCount">3</span></b><b>闪 <span id="flashCount">3</span></b></div>
+      <div id="routeHint" hidden></div></div>
+    <div id="supplyPanel" hidden>
+      <div id="inventoryNotice" role="status" hidden></div>
+      <button id="refillAction" hidden><kbd>F</kbd><b>弹药补给</b><span id="refillDetail"></span></button>
+      <button id="lootAction" hidden><kbd>E</kbd><b id="lootName"></b><span id="lootDetail"></span></button>
+    </div>
+    <div id="score"><b id="blue"></b><span><strong id="time">05:00</strong><small>剩余战力</small></span><b id="red"></b></div>
+    <div id="roundStatus" hidden><span id="blueWins"></span><strong id="roundNo"></strong><span id="redWins"></span></div>
+    <div id="streakMeter" hidden></div>
+    <div id="feed"></div><div id="notice"></div><div id="info"></div><div id="impact" hidden></div>
+    <div id="life">
+      <small class="armor-meta"><b id="armorName"></b><em id="armorPace"></em></small>
+      <section id="healthLine"><i data-icon="health"></i><strong id="hp">100</strong><div><span id="bar"></span></div></section>
+      <section id="armorLine"><i data-icon="shield"></i><strong id="armor"></strong><div><span id="armorBar"></span></div></section>
+    </div>
+    <div id="item">
+      <div class="equipped-info">
+        <div class="item-caption"><small id="weapon"></small><b id="itemDamage"></b></div>
+        <div id="gearLine"><button type="button" id="fireMode" aria-label="切换开火模式"></button><div id="modList"></div></div>
+      </div>
+      <div><strong id="ammo"></strong><span id="reserve"></span></div>
+    </div>
+    <div id="slots"></div><div id="hint"></div><div id="respawn" hidden></div>
+    <div id="flashVeil" hidden></div>
+    <div id="visionStatus" hidden></div>
+  </div>
+  <div id="roundBreak" role="status" hidden></div>
+  <div id="touch" hidden><button id="touchPause">Ⅱ</button><div id="stick"><b></b></div><button id="fire">射击</button><button id="aim">瞄准</button><button id="jump">跳</button><button id="swap">切换</button><button id="reload">换弹</button><button id="dropAction">丢弃</button></div>
+  <div class="overlay" id="scores" hidden><div class="panel wide"><h2>实时战绩</h2><div id="board"></div></div></div>
+</section>
+<div class="overlay" id="overlay" hidden>
+  <article class="panel" role="dialog" aria-modal="true" aria-labelledby="title">
+    <div class="top"><h2 id="title"></h2><button class="icon" data-action="close" aria-label="关闭"><i data-icon="close"></i></button></div>
+    <div id="body"></div>
+  </article>
+</div>
+<div id="toast" hidden role="status"></div>
+<div id="streakLayer" role="status" aria-live="polite" aria-atomic="true"></div>
+<noscript>请启用 JavaScript 后运行游戏。</noscript>
+<script>/*GAME*/</script>
+</body></html>

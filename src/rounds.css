@@ -1,0 +1,168 @@
+/* Match setup */
+.panel:has(#roundChoices){
+  width:min(542px,100%);max-height:95dvh;padding:clamp(16px,3dvh,30px) clamp(16px,3vw,32px)
+}
+.panel:has(#roundChoices) .top{margin-bottom:15px;padding-bottom:10px}
+.panel:has(#roundChoices) :is(h3,label[for=room]){margin:15px 0 7px}
+.panel:has(#roundChoices) :is(.row button,.mode-map,#room){min-height:44px;padding:8px 12px}
+.panel:has(#roundChoices) .primary{margin-top:5px}
+.panel:has(#roundChoices) .bonus-editor{margin-top:15px}
+.panel:has(#roundChoices) p{line-height:1.65}
+.count-label{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#roundRule{font-size:13px;color:var(--ice);font-weight:500}
+#roundChoices{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}
+#roundChoices button{
+  min-height:40px;padding:0;font:700 17px Arial;border:1px solid var(--line);background:#10243c
+}
+#roundChoices button:hover{border-color:var(--ice)}
+#roundChoices button[aria-pressed=true]{background:var(--ice);color:#072238;border-color:transparent}
+#launch{grid-template-columns:minmax(0,1fr)}
+#modeDetail{white-space:pre-line;text-align:right;line-height:1.25;font-size:clamp(13px,1vw,18px)}
+#mode{gap:clamp(7px,1vw,16px)}
+#mode strong{white-space:nowrap}
+
+/* Keep team power, round number and wins aligned with the existing clock. */
+#roundStatus{
+  top:82px;left:50%;transform:translateX(-50%);display:grid;grid-template-columns:1fr 105px 1fr;
+  width:276px;text-align:center;letter-spacing:1px;font-size:14px;font-weight:700;line-height:26px;
+  font-variant-numeric:tabular-nums;background:#081829ed;clip-path:polygon(0 0,100% 0,95% 100%,5% 100%)
+}
+#blueWins{color:#8fe6ff;background:#0071b238;padding-left:8px}
+#redWins{color:#ffae8e;background:#dd422333;padding-right:8px}
+body:has(#game.series) :is(#streakLayer,#streakMeter){top:116px}
+
+/* Intermission keeps pointer lock and the touch pause button available. */
+#game.between #hud,#game.between #touch>:not(#touchPause){visibility:hidden}
+#roundBreak{
+  --tone:#ffcf68;position:fixed;inset:0;pointer-events:none;display:grid;place-items:center;
+  background:linear-gradient(0deg,#061528a6,#0a142761),radial-gradient(ellipse,#12263c52,#061125a1);
+  backdrop-filter:blur(4px);font-variant-numeric:tabular-nums
+}
+#roundBreak[data-result=loss]{--tone:#ff885f}
+#roundBreak[data-result=draw]{--tone:#a4e9ff}
+.round-card{
+  position:relative;overflow:hidden;text-align:center;width:min(636px,94vw);
+  background:linear-gradient(110deg,#102d4b,#0c1c33 42%,#0a192e 60%,#312035);
+  border:1px solid #b1d9ff3d;border-top:2px solid var(--tone);
+  box-shadow:0 18px 90px #020b18a6;animation:final-enter .35s ease-out both
+}
+.round-card::after{
+  content:"";position:absolute;inset:auto 0 0;height:3px;background:var(--tone);
+  transform:scaleX(var(--remaining));transform-origin:left
+}
+.round-heading{
+  display:flex;justify-content:center;align-items:center;gap:16px;color:#dceafa;font-size:15px;
+  font-weight:bold;letter-spacing:2px;padding:21px 0 10px
+}
+.round-heading::before,.round-heading::after{content:"";height:1px;width:12%;background:#bdd8fb66}
+.round-teams{display:grid;grid-template-columns:1fr 1.55fr 1fr;align-items:center;padding:0 2% 18px}
+.round-teams strong{
+  display:block;transform:skew(-7deg);font-size:clamp(24px,6vw,46px);line-height:1.35;
+  font-weight:1000;letter-spacing:.05em;color:var(--tone);white-space:nowrap;
+  text-shadow:0 3px #0305146b;animation:final-word .38s ease-out both
+}
+.round-teams p{font-size:15px;font-weight:600;color:#decfbc}
+.round-side{display:grid;justify-items:center;gap:4px;font-size:15px;font-weight:700;white-space:nowrap}
+.round-side b{font:900 54px/1 Arial;color:white}
+.round-side small{font-size:13px;letter-spacing:.2em}
+.round-progress{
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:9px 16px;
+  background:#020f214f;border-block:1px solid #e8f3ff18;padding:13px 8px;font-size:15px
+}
+.round-next{font-size:15px;color:#cbdaed;padding:13px 0 18px}
+#roundSeconds{display:inline-block;width:1em;font:bold 20px Arial;color:var(--tone)}
+
+/* Compact timeline plus an expandable per-round ledger. */
+.round-record{margin-top:13px;background:#0616296b;border:1px solid #addbff29}
+.round-record summary{
+  display:flex;align-items:center;gap:8px 16px;padding:10px 13px;cursor:pointer;
+  list-style:none;font-size:15px;font-variant-numeric:tabular-nums
+}
+.round-record summary::-webkit-details-marker{display:none}
+.round-record summary small{margin-left:auto;color:#aad9f9;font-size:13px;white-space:nowrap}
+.round-record summary small::after{
+  content:"";display:inline-block;width:6px;height:6px;border-right:2px solid;border-bottom:2px solid;
+  margin:0 3px 3px 8px;transform:rotate(45deg)
+}
+.round-record[open] summary small::after{transform:rotate(225deg);margin-bottom:0}
+.round-record table{width:100%;font-size:13px;table-layout:fixed}
+.round-record :is(th,td){width:auto;text-align:center;padding:6px 2px}
+.round-record td:last-child{font-weight:700}
+.round-chip.win,.round-record .win{color:#7ae1ff}
+.round-chip.loss,.round-record .loss{color:#ff9474}
+.round-chip.draw,.round-record .draw{color:#d0d9ee}
+.round-chips{display:flex;justify-content:center;flex-wrap:wrap;gap:4px}
+.round-chip{
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:3px 6px;
+  border-bottom:2px solid currentColor;background:#d7e6ff0f;font-size:13px;font-weight:700
+}
+.round-chip i{width:auto;height:auto;color:#c2cfe3;font:600 12px Arial}
+@media(max-width:930px){
+  #roundStatus{top:56px;width:210px;grid-template-columns:1fr 81px 1fr;line-height:21px;font-size:12px}
+  body:has(#game.series) :is(#streakLayer,#streakMeter){top:84px}
+}
+@media(max-width:820px){
+  .round-record summary{flex-wrap:wrap;font-size:14px}
+  .round-record .round-chips{order:1;flex-basis:100%;justify-content:flex-start}
+}
+@media(max-width:650px){
+  #roundStatus{top:48px;line-height:20px;font-size:11px;letter-spacing:0;width:167px;grid-template-columns:1fr 71px 1fr}
+  body:has(#game.series) :is(#streakLayer,#streakMeter){top:74px}
+  .round-teams{grid-template-columns:1fr 1.3fr 1fr}
+  .round-teams p{font-size:11px}
+  .round-side{font-size:11px}.round-side b{font-size:38px}.round-side small{font-size:11px}
+  .round-heading,.round-progress,.round-next{font-size:13px}
+  .round-record summary{gap:6px 10px;padding:8px}
+  .round-record :is(table,summary small){font-size:12px}
+  .round-record .round-chips{display:grid;grid-template-columns:repeat(5,1fr)}
+  .round-chip{padding:2px 4px;font-size:12px}
+  .match-record{display:grid;grid-template-columns:auto 1fr auto;font-size:12px}
+  .match-record span:nth-last-child(2){grid-column:span 2}
+  #game.series #hint{bottom:61%;width:max-content;max-width:80vw}
+  #game.series~#toast{pointer-events:none;top:25%;bottom:auto;width:max-content;font-size:13px;padding:8px 14px}
+  .result-details:has(.round-record) .boards{margin:8px 0;gap:7px}
+  .result-details:has(.round-record) :is(td,th){padding-block:4px}
+}
+@media(max-width:485px){
+  #roundChoices{grid-template-columns:repeat(5,minmax(0,1fr))}
+  #roundRule{font-size:12px}
+  #mode{gap:8px;padding:0 4%}
+  #modeDetail{font-size:13px}
+}
+@media(max-width:380px){
+  /* Leave a clear gap between the radar and the touch menu. */
+  #score,#roundStatus{left:calc(50% + 12px)}
+  #score{width:min(317px,calc((100vw - 164px)/.61))}
+  #score span{width:97px}
+  #score b{min-width:0;flex:1;font-size:27px}
+  #roundStatus{width:min(167px,100vw - 183px);grid-template-columns:1fr 67px 1fr}
+}
+@media(max-height:600px){
+  #mode{gap:7px;padding-inline:10px}
+  #modeDetail{font-size:12px}
+  .round-heading,.round-progress,.round-next{padding-block:8px}
+  .round-teams{padding-bottom:9px}
+  .round-side b{font-size:36px}
+  .round-record{margin-top:7px}
+  .round-record summary{padding-block:5px}
+}
+@media(max-height:570px){
+  .result-banner .result-score{padding-top:16px}
+  .result-banner .result-meta{top:3px;line-height:1.2}
+  .result-banner .result-meta svg{width:12px;height:12px}
+}
+@media(max-height:420px) and (min-width:530px) and (max-width:820px){
+  .round-record .round-chips{display:flex;flex-wrap:nowrap}
+  .round-record .round-chip{flex:1;padding:1px 3px}
+}
+@media(max-width:360px){
+  #mode{gap:5px;padding-inline:8px}
+  #modeDetail{font-size:11px}
+  #mode strong{font-size:15px}
+}
+@media(max-height:420px) and (min-width:796px){
+  .result-details:has(.round-record) .boards :is(td,th){line-height:1.25;padding-block:1px}
+}
+@media(prefers-reduced-motion:reduce){
+  .round-card,.round-teams strong{animation:none}
+}

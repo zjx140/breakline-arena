@@ -1,0 +1,37 @@
+{
+  "name": "breakline-arena",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test:maps": "node --test tests/maps.test.js tests/navigation.test.js tests/supply-layout.test.js && node tests/browser/maps.mjs && node tests/browser/harbor.mjs",
+    "test:supplies": "node --test tests/supplies.test.js tests/supply-layout.test.js tests/supply-lan.test.js && node tests/browser/supplies.mjs",
+    "test:bounce": "node --test tests/bounce.test.js tests/impact-audio.test.js tests/supply-lan.test.js && node tests/browser/bounce.mjs",
+    "test:ricochet": "node --test tests/ricochet.test.js tests/combat.test.js tests/modules-lan.test.js tests/impact-audio.test.js && node tests/browser/ricochet.mjs",
+    "test:utility": "node --test tests/utility.test.js tests/bounce.test.js tests/impact-audio.test.js tests/flash-audio.test.js tests/smoke-audio.test.js tests/supply-layout.test.js tests/supply-lan.test.js && node tests/browser/utility.mjs && node tests/browser/bounce.mjs && node tests/browser/utility-visibility.mjs && node tests/browser/daze.mjs && node tests/browser/flash-audio.mjs && node tests/browser/smoke-audio.mjs",
+    "test:streak": "node --test tests/streak.test.js && node tests/browser/streak.mjs",
+    "test:results": "node --test tests/result-audio.test.js && node tests/browser/results.mjs",
+    "test:lan": "node --test tests/lan-sync.test.js tests/lan-room.test.js tests/modules-lan.test.js tests/supply-lan.test.js && node tests/browser/net.mjs && node tests/browser/lan-poses.mjs && node tests/browser/lan-effects.mjs && node tests/browser/rounds.mjs",
+    "test:lan-full": "node tests/browser/lan-full.mjs",
+    "test:rounds": "node --test tests/rounds.test.js && node tests/browser/rounds.mjs && node tests/browser/rounds-solo.mjs",
+    "test:stability": "node tests/browser/stability.mjs && node tests/browser/utility-visibility.mjs && node tests/browser/daze.mjs",
+    "preview:results": "node scripts/results-preview.mjs",
+    "test:reticle": "node --test tests/reticle.test.js && node tests/browser/reticle.mjs",
+    "test:look": "node --test tests/look-input.test.js tests/maps.test.js && node tests/browser/look-mouse.mjs && node tests/browser/look-touch.mjs",
+    "previews": "node scripts/previews.mjs",
+    "start": "node server.mjs",
+    "dev": "node build.mjs && node server.mjs",
+    "lan": "node server.mjs --lan",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "node tests/browser/look-mouse.mjs && node tests/browser/look-touch.mjs && node tests/browser/supplies.mjs && node tests/browser/utility.mjs && node tests/browser/bounce.mjs && node tests/browser/ricochet.mjs && node tests/browser/utility-visibility.mjs && node tests/browser/daze.mjs && node tests/browser/stability.mjs && node tests/browser/flash-audio.mjs && node tests/browser/smoke-audio.mjs && node tests/browser/armor.mjs && node tests/browser/play.mjs && node tests/browser/reticle.mjs && node tests/browser/reload.mjs && node tests/browser/touch.mjs && node tests/browser/modules.mjs && node tests/browser/cores.mjs && node tests/browser/maps.mjs && node tests/browser/harbor.mjs && node tests/browser/net.mjs && node tests/browser/lan-poses.mjs && node tests/browser/lan-effects.mjs && node tests/browser/music.mjs && node tests/browser/combat.mjs && node tests/browser/streak.mjs && node tests/browser/results.mjs && node tests/browser/full.mjs && node tests/browser/rounds.mjs && node tests/browser/rounds-solo.mjs"
+  },
+  "dependencies": {
+    "three": "0.180.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.11",
+    "playwright-core": "^1.55.0"
+  }
+}
