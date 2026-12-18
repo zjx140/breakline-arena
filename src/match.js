@@ -120,6 +120,28 @@ export class Match {
   static fromSettings({difficulty,mapId,bonusRule,roundCount}){
     return new Match([0,1,2].includes(difficulty)?difficulty:1,mapId,bonusRule,Math.random,roundCount)
   }
+  // A checkpoint must not drain the live event queue like snapshot().
+  // Keep the paid spawn loadout separate from picked up or dropped gear.
+  checkpoint(){
+    const {mapId,difficulty,bonusRule,roundCount,round,rounds,time,score,intermission,tickNumber,eventSeq,
+      nextEffect,players,projectiles,pulses,clouds,explosions}=this
+    const {stations,loot,waiting,nextId}=this.supplies
+    return {mapId,difficulty,bonusRule,roundCount,round,rounds,time,score,intermission,tickNumber,eventSeq,
+      nextEffect,players,projectiles,pulses,clouds,explosions,supplies:{stations,loot,waiting,nextId},
+      loadouts:players.map(p=>loadouts.get(p))}
+  }
+  static restore(saved){
+    const match=Match.fromSettings(saved)
+    if(match.mapId!==saved.mapId||saved.players.length!==10||saved.loadouts.length!==10||
+       saved.players.some((p,i)=>p.id!==i||p.team!==Number(i>=5)||!Array.isArray(p.ammo))||
+       saved.round<1||saved.round>match.roundCount||saved.rounds.length>=match.roundCount)
+      throw Error('战局存档无效')
+    for(const key of ['round','rounds','time','score','intermission','tickNumber','eventSeq','nextEffect',
+      'players','projectiles','pulses','clouds','explosions'])match[key]=saved[key]
+    for(const key of ['stations','loot','waiting','nextId'])match.supplies[key]=saved.supplies[key]
+    for(const p of match.players)loadouts.set(p,validateGear(saved.loadouts[p.id]))
+    return match
+  }
   constructor(difficulty=1,mapId='harbor',bonusRule,random=Math.random,count=1) {
     this.level=getMap(mapId)
     this.mapId=this.level.id
@@ -159,9 +181,10 @@ export class Match {
     }
   }
   join(opts,book=new RoundBook()) {
-    const humans=t=>this.players.filter(p=>!p.bot&&p.team===t).length
-    const team=+(humans(0)>humans(1))
-    const vacancy=this.players.find(p=>p.bot&&p.team===team)
+    // A stand-in is still the original player's seat, including between rounds.
+    const occupied=t=>this.players.filter(p=>p.team===t&&(!p.bot||p.takeover)).length
+    const team=+(occupied(0)>occupied(1))
+    const vacancy=this.players.find(p=>p.bot&&!p.takeover&&p.team===team)
     if(!vacancy) return null
     // A spectator arriving during a break starts paying and earning next round.
     const gear=this.intermission?(book.selected??validateGear(opts)):book.begin(this.round,opts)
@@ -170,6 +193,17 @@ export class Match {
     delete this.inputs[p.id]
     this.players[p.id]=p
     return p
+  }
+  handoff(p,seconds=0) {
+    // Keep identity, current life, inventory and pending purchases. Stop
+    // old controls, including a queued throw and the death-shop hold.
+    if(this.players[p.id]!==p)return
+    delete this.inputs[p.id]
+    p.held=p.aim=p.queuedThrow=p.shopping=false
+    p.press=0
+    p.bot=seconds>0
+    if(p.bot)p.takeover=seconds
+    else delete p.takeover
   }
   leave(id) {
     const book=this.books.get(id)

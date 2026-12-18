@@ -3,7 +3,7 @@ import {resultSummary,roundRecord,results} from './results.js'
 import {MAX_ROUNDS,ROUND_SECONDS,INTERMISSION,outcomeFor,tally} from './rounds.js'
 import {FULL_WHITE_SECONDS,DAZE_SECONDS} from './utility.js'
 import {resetStreaks} from './streak.js'
-import {TEAM_POINTS,armorTypes,armorFor,absorbedDamage,LOW_HP,DEFAULT_BONUS,BONUS_LIMITS,STREAK_START,STREAK_CAP,streakBonus} from './rules.js'
+import {TEAM_POINTS,armorTypes,armorFor,absorbedDamage,LOW_HP,DEFAULT_BONUS,BONUS_LIMITS,STREAK_START,STREAK_CAP,streakBonus,REJOIN_SECONDS} from './rules.js'
 import {trackName} from './bgm.js'
 import {kinds,weapons,nameOf,validateGear,cleanMods,modsOf,modules,modeName,recoilScale} from './gear.js'
 import {drawIcons, icon} from './icons.js'
@@ -14,7 +14,7 @@ import {getMap,maps} from './maps.js'
 import {chart} from './chart.js'
 import {budgetGear,quote,MIN_KIT,teamIncome} from './economy.js'
 import {gold,priceLabel,priceBar,walletPage,totalMoney,moneyReport} from './economy-ui.js'
-import {walletPending,refreshWallets,reconcileRoomWallet} from './wallet.js'
+import {walletPending,refreshWallets,reconcileRoomWallet,heldSeconds} from './wallet.js'
 import harborArt from '../assets/maps/harbor.webp'
 import canyonArt from '../assets/maps/canyon.webp'
 import glacierArt from '../assets/maps/glacier.webp'
@@ -60,6 +60,21 @@ export function back(){
   if(callbacks.close)callbacks.close()
   else if(!$('title').nextElementSibling.hidden)closeDialog()
 }
+let holdTimer
+function startLabel(){
+  clearTimeout(holdTimer)
+  const seconds=lobby.mode&&heldSeconds(lobby.room)
+  const button=$('start')
+  button.querySelector('strong').textContent=seconds?'返回对局':'开始对战'
+  button.toggleAttribute('data-returning',!!seconds)
+  if(seconds){
+    $('entryCost').innerHTML='<small>保留席位 · 免费返回</small><b>'+seconds+' 秒</b>'
+    holdTimer=setTimeout(startLabel,500)
+  }else{
+    const cost=quote(s).total
+    $('entryCost').innerHTML='<small>'+(cost>game.shopContext(false).balance?'余额不足':'整场配装')+'</small><b>'+gold(cost)+'</b>'
+  }
+}
 export function syncLobby(){
   const level=getMap(s.mapId)
   $('mapName').textContent=level.name
@@ -69,7 +84,7 @@ export function syncLobby(){
   $('mode').firstElementChild.innerHTML=icon(lobby.mode?'lan':'bot')
   $('gearSummary').textContent=weapons[s.primary].name+'  /  '+weapons[s.secondary].name
   $('armorSummary').textContent=armorFor(s.armorTier).name
-  const {balance,entries}=game.shopContext(false),cost=quote(s).total
+  const {balance,entries}=game.shopContext(false)
   $('coins').textContent=gold(balance)
   const ledger=lobby.mode?'局域网金币':'人机金币'
   $('wallet').querySelector('span').textContent=ledger
@@ -77,7 +92,7 @@ export function syncLobby(){
   $('wallet').setAttribute('aria-label','金币账户，'+ledger+'，余额 '+balance)
   $('wallet').classList.toggle('unsaved',walletPending(lobby.mode))
   $('wallet').classList.toggle('gift',entries.length===1&&entries[0].kind==='welcome')
-  $('entryCost').innerHTML='<small>'+(cost>balance?'余额不足':'整场配装')+'</small><b>'+gold(cost)+'</b>'
+  startLabel()
   $('nickname').textContent=s.name
   $('sound').innerHTML=icon(s.muted||!s.volume?'mute':'volume')
   $('target').style.setProperty('--idle-color',colors[s.color]||colors[0])
@@ -160,7 +175,7 @@ function selectMode(){
   }
   function draw(){
     const lan=draft.mode
-    const info=location.protocol==='file:'?'请先双击「启动局域网.cmd」，所有玩家在浏览器打开同一个 LAN 地址，再输入相同房间码。':'首位玩家决定地图、战局数、AI 难度和连杀加成。后来加入的玩家自动跟随房间设置。'
+    const info=location.protocol==='file:'?'请先双击「启动局域网.cmd」，所有玩家在浏览器打开同一个 LAN 地址，再输入相同房间码。':'首位玩家决定地图、战局数、AI 难度和连杀加成。掉线后保留席位 '+REJOIN_SECONDS+' 秒。关闭页面后请用原浏览器和原地址进入同一房间。'
     modal('mode','对战模式',
       group([icon('bot')+'人机对战',icon('lan')+'局域网'],lan,'m')+
       btn('maps',icon('pin')+'对战地图<strong>'+getMap(draft.mapId).name+'</strong>'+icon('right'),'plain mode-map')+
@@ -243,6 +258,7 @@ function help(returnTo=closeDialog){
   modal('help','操作指南',`<div class="keys">${keys.map(([k,v])=>'<div class="entry"><kbd>'+k+'</kbd>'+v+'</div>').join('')}</div>`+
     tip('每场开始时只收一次配装费。换局、复活和换回本场已购物品免费。阵亡时按 B 或点「换装 8 折」，只对新购物品打折。敌方每减少 1 点战力，我方每人各得 1 金币。点大厅金币余额可查看收支。')+
     tip('在「对战模式」选 1–'+MAX_ROUNDS+' 局。多局对战每局间隔 '+INTERMISSION+' 秒，打满后比较胜局数，胜局相同则平局。个人战绩按整场累计。')+
+    tip('局域网意外掉线时，AI 会暂代 '+REJOIN_SECONDS+' 秒，重连后接回当前角色。按 Tab 可查看暂代倒计时。主动退出立即让位。所有人掉线会暂停战局，开服窗口意外关闭时请尽快从原目录重启服务。')+
     tip('每局随机投放 3 枚烟雾弹和 3 枚闪光弹，双方共享，不刷新。小地图下方显示场上可捡数量。每种限带 1 枚，按 E 拾取。未用的道具在阵亡或离开时落地。')+
     tip('手持烟雾弹或闪光弹时，左键远投、右键近抛、双键中投。按住并移动鼠标调整方向，圆点标出预计反弹位置，圆环标出预计爆点。松开任一键投出，切换装备可取消。触屏可按住「投掷」或「近抛」拖动瞄准，也可同时按住两键。')+
     tip('两种道具碰墙或落地都会反弹，触点会短暂亮起。撞击声跟随表面材质和碰撞力度变化。闪光弹投出约 1.05 秒后生效，烟雾弹约 1.43 秒后展开。')+
@@ -463,13 +479,14 @@ function career(){
 export function board(state,me,final=false){
   const stats=state.roundCount>1?tally(state.rounds):null
   const payout=teamIncome(state.score)
+  const label=p=>p.takeover?'AI 暂代 · '+p.takeover+' 秒':p.bot?'AI':p===me?'我':''
   return state.score.map((score,t)=>{
     const rows=state.players.filter(p=>p.team===t).sort((a,b)=>b.damage-a.damage||b.kills-a.kills||a.deaths-b.deaths)
     const status=final?(t===me.team?'我方':'对方')+(stats?'':' · 每人 +'+gold(payout[t])):
       (stats?stats.wins[t]+' 胜 · ':'')+'剩余战力 '+score+'<small class="team-gold">本局每人 +'+gold(payout[t])+'</small>'
     return `<div><div class="team ${t?'red':'blue'}">${t?'赤焰队':'蓝锋队'}<strong>${status}</strong></div>
       <table><thead><tr><th>队员</th><th>伤害</th><th>击败</th><th>阵亡</th><th>K / D</th><th>连杀加成</th></tr></thead>
-      <tbody>${rows.map(p=>`<tr class="${p===me?'self':''}"><td>${esc(p.name)}<small>${p.bot?'AI':p===me?'我':''}</small>${p.streak>=STREAK_START?'<b class="hot-player">'+p.streak+' 连杀</b>':''}</td><td>${p.damage}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${(p.kills/Math.max(1,p.deaths)).toFixed(1)}</td><td class="bonus-total">${p.bonusPoints||'—'}</td></tr>`).join('')}</tbody></table></div>`
+      <tbody>${rows.map(p=>`<tr class="${p===me?'self':''}"><td>${esc(p.name)}<small class="${p.takeover?'stand-in':''}">${label(p)}</small>${p.streak>=STREAK_START?'<b class="hot-player">'+p.streak+' 连杀</b>':''}</td><td>${p.damage}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${(p.kills/Math.max(1,p.deaths)).toFixed(1)}</td><td class="bonus-total">${p.bonusPoints||'—'}</td></tr>`).join('')}</tbody></table></div>`
   }).join('')+'<p class="streak-rule">连杀加成　'+bonusSummary(state.bonusRule)+'</p>'
 }
 export function finish(state,me){
@@ -496,7 +513,7 @@ export function pauseMenu(){
   const ctx=game.shopContext()
   modal('pause',lobby.mode?'对局菜单':'对局已暂停',
     '<div class="pause-wallet">金币余额 <span class="cash"><i class="coin"></i>'+gold(ctx.balance)+'</span></div>'+
-    (lobby.mode?tip('房间 #'+lobby.room+'　·　联机对局仍在进行'):'')+
+    (lobby.mode?tip('房间 #'+lobby.room+'　·　退出对局会立即让出席位'):'')+
     '<div class="stack">'+btn('resume','继续对战','primary')+btn('armory','更改配装','plain')+btn('armor','更换护甲','plain')+
     btn('settings','游戏设置','plain')+btn('help','操作指南','plain')+btn('home','退出对局','plain')+'</div>',
     {close:game.resume,resume:game.resume,armory:()=>armory(true),armor:()=>selectArmor(true),settings:()=>preferences(pauseMenu),help:()=>help(pauseMenu),home:game.leave})

@@ -132,7 +132,11 @@ async function run(){
         assert.equal(lateWallet.entries[0].round,2)
         assert.equal(await b.isVisible('[data-action=resume]'),true)
         await b.tap('[data-action=resume]')
-        // Leave before the second settlement, retaining the same player key.
+        // Voluntarily leave before the second settlement. A page reload
+        // alone would now keep this player on the team under AI control.
+        await c.keyboard.press('p')
+        await click(c,'home')
+        await c.waitForSelector('#lobby:visible')
         await c.reload()
         await c.waitForSelector('#start:visible')
       }else{
@@ -148,6 +152,8 @@ async function run(){
         await c.click('#start')
         await waitRound(c,3)
         assert.deepEqual(await ledger(c),lateWallet,'returning in round 3 must not rebuy gear or receive missed payouts')
+        await c.keyboard.press('p')
+        await click(c,'home')
         await c.close()
       }
       const totals=tally(scores.slice(0,i+1).map(score=>({score,duration:0})))

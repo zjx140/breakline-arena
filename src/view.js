@@ -206,7 +206,7 @@ export class View {
       if(screen.z>=1||screen.z<0||Math.abs(screen.x)>1||Math.abs(screen.y)>1)continue
       label.hidden=false
       label.className=enemy?'enemy':''
-      const text=(p.shield>0?'◇ ':enemy?'▼ ':'◆ ')+p.name
+      const text=(p.shield>0?'◇ ':enemy?'▼ ':'◆ ')+p.name+(p.takeover?' · AI':'')
       if(label.textContent!==text)label.textContent=text
       const x=(screen.x+1)*innerWidth/2
       let y=(1-screen.y)*innerHeight/2

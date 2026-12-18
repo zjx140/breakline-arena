@@ -5,7 +5,7 @@ const networkKey='breakline-room-coins-v1'
 const playerKey='breakline-player-v1'
 const pending=new Map()
 const backupKey=key=>key+'-pending'
-let roomVersion=0,hostPending=false,cacheOnly=false
+let roomVersion=0,hostPending=false,cacheOnly=false,reservation
 for(const key of [localKey,networkKey,playerKey]){
   try{
     const copy=JSON.parse(sessionStorage.getItem(backupKey(key)))
@@ -55,8 +55,14 @@ export function cacheRoomWallet(book){
   roomVersion++
   hostPending=!!book.hostPending
   cacheOnly=false
+  const held=book.reservation
+  reservation=held?.remaining>0?{code:held.code,until:performance.now()+held.remaining}:null
   online=account(book)
   write(networkKey,online)
+}
+export function heldSeconds(code){
+  if(reservation?.code!==code)return 0
+  return Math.max(0,Math.ceil((reservation.until-performance.now())/1000))
 }
 export async function reconcileRoomWallet(){
   const id=read(playerKey)
@@ -72,7 +78,7 @@ export async function reconcileRoomWallet(){
     // An active game's private update always wins over a delayed lobby read.
     if(version!==roomVersion||id!==read(playerKey))return
     if(!Number.isSafeInteger(saved?.balance)||saved.balance<0||!Array.isArray(saved.entries))throw Error('金币存档无效')
-    if(!cacheOnly&&JSON.stringify(account(saved))===JSON.stringify(online)&&hostPending===!!saved.hostPending&&!pending.has(networkKey))return
+    if(!reservation&&!saved.reservation&&!cacheOnly&&JSON.stringify(account(saved))===JSON.stringify(online)&&hostPending===!!saved.hostPending&&!pending.has(networkKey))return
     cacheRoomWallet(saved)
     return true
   }catch{

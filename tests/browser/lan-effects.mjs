@@ -61,7 +61,7 @@ if(process.argv.includes('--host')){
       tick.call(this,STEP)
     }
     this.players.forEach((p,i)=>p.bot=flags[i])
-    process.send({tick:this.tickNumber,slot:a.slot,balls:this.projectiles,pulses:this.pulses,blasts:this.explosions})
+    process.send({tick:this.tickNumber,slot:a.slot,balls:this.projectiles,pulses:this.pulses,blasts:this.explosions,clouds:this.clouds.length})
   }
   await import('../../server.mjs')
 }else await run()
@@ -147,12 +147,18 @@ async function run(){
       const ack=once(server,'message',{signal:AbortSignal.timeout(20000)})
       server.send(order)
       const [result]=await ack
-      await Promise.all(peers.map(page=>page.waitForFunction(({tick,omit,balls,pulses,blasts})=>{
+      await Promise.all(peers.map(page=>page.waitForFunction(({tick,omit,balls,pulses,blasts,clouds})=>{
         const f=window.latest
-        return f.tick===tick&&(omit!=='clouds'||!f.clouds.length)&&f.projectiles.length===(omit==='projectiles'?0:balls.length)&&
+        return f.tick===tick&&f.clouds.length===(omit==='clouds'?0:clouds)&&f.projectiles.length===(omit==='projectiles'?0:balls.length)&&
           f.pulses.length===(omit==='pulses'?0:pulses.length)&&f.explosions.length===(omit==='explosions'?0:blasts.length)
       },{...result,omit:order.omit})))
       return result
+    }
+    async function vacate(){
+      const p=peers.pop()
+      await p.keyboard.press('p')
+      await p.click('[data-action=home]')
+      await p.close()
     }
     const owner=await join(0,'thrower')
     await join(5,'opponent')
@@ -202,7 +208,7 @@ async function run(){
       }
       await compare(kind==='orb'?'pulses':'projectiles',kind)
       if(kind==='smoke'){
-        await peers.pop().close()
+        await vacate()
         await owner.waitForFunction(()=>window.latest.players[2].bot)
       }
       const explosion=await command({steps:kind==='orb'?10:kind==='smoke'?51:28})
@@ -231,8 +237,7 @@ async function run(){
       if(kind==='smoke')await compare('clouds',kind)
       const expired=await command({steps:Math.ceil(EXPLOSION_SECONDS[kind]/STEP)})
       assert.deepEqual(expired.blasts,[])
-      await late.close()
-      peers.pop()
+      await vacate()
       await owner.waitForFunction(()=>window.latest.players[2].bot)
     }
     // Observe a regular trace at two points on its path and at the contact.

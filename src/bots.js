@@ -128,9 +128,11 @@ export function botInput(p, players, dt, difficulty, level=getMap('harbor'), clo
   let slot = 0;
   if (p.reload > 0) slot = p.slot;
   else if (empty || (q && !p.ammo[0] && p.ammo[1])) slot = backup ? 1 : 2;
-  const kind = slot === 0 ? primary.kind : slot === 1 ? 'pistol' : 'blade';
+  // A disconnected human may already have dropped both guns and the
+  // blade. Don't spend their last throwable trying to make a melee attack.
+  const kind = slot === 0 ? primary?.kind : slot === 1 ? 'pistol' : 'blade';
   const reload = !!(p.reserve[slot] && (!p.ammo[slot] ||
-    (!q && slot === 0 && p.ammo[slot] < primary.clip * .45)));
+    (!q && slot === 0 && p.ammo[slot] < primary?.clip * .45)));
   const move = steer(p, players, b, dt, kind, slot !== 2);
   let yaw = Math.atan2(-move.x, -move.z), pitch = 0, fire = false, aim = false;
   if (q) {
@@ -157,5 +159,6 @@ export function botInput(p, players, dt, difficulty, level=getMap('harbor'), clo
   const maxTurn = skill.turn * dt;
   yaw = p.yaw + clamp(wrap(yaw - p.yaw), maxTurn);
   pitch = p.pitch + clamp(pitch - p.pitch, maxTurn);
+  if(slot===2&&!p.ammo[2])fire=false
   return { ...move, yaw, pitch, fire, reload, aim, slot };
 }

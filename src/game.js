@@ -6,7 +6,8 @@ import {lobby,initMenu,closeDialog,back,modal,armory,pauseMenu,finish,syncLobby,
 import {View} from './view.js'
 import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
 import {resetStreaks} from './streak.js'
-import {RESPAWN} from './rules.js'
+import {RESPAWN,REJOIN_SECONDS} from './rules.js'
+import {RoomLink} from './room-link.js'
 import {getMap} from './maps.js'
 import {MouseLook} from './look-input.js'
 import {INTERMISSION,tally,outcomeFor} from './rounds.js'
@@ -19,7 +20,7 @@ import {budgetGear,quote} from './economy.js'
 import {gold,roundMoney} from './economy-ui.js'
 
 const canvas=$('world')
-let view,sim,socket,state,me,myId,life,inventoryVersion,frame,last=0,simAt=0,simClock,age=0,sendTimer=0,joinTimer
+let view,sim,socket,state,me,myId,life,inventoryVersion,frame,last=0,simAt=0,simClock,age=0,sendTimer=0,roomLink
 let playing=false,paused=false,locked=false,waiting=false,touch=false
 let yaw=0,pitch=0,slot=0,fire=false,tap=false,aim=false,reload=false,jump=false,tab=false
 let stickX=0,stickY=0
@@ -146,8 +147,9 @@ function leave(){
   syncHearing()
   resetStreaks()
   $('toast').hidden=true
-  clearTimeout(joinTimer);cancelAnimationFrame(frame)
-  if(socket){socket.onclose=socket.onmessage=null;socket.close();socket=null}
+  cancelAnimationFrame(frame)
+  roomLink?.stop(true)
+  roomLink=null
   unlock();clearInput();closeDialog()
   timeline.reset()
   sim=state=me=null
@@ -155,7 +157,7 @@ function leave(){
   refreshWallets();syncLobby()
   $('game').hidden=true
   $('backdrop').hidden=$('lobby').hidden=false
-  if(hadWallet)checkRoomWallet()
+  if(hadWallet||$('start').hasAttribute('data-returning'))checkRoomWallet()
   syncMusic()
   $('start').disabled=false
 }
@@ -218,44 +220,15 @@ function start(replay,cheap=false){
   if(lobby.mode){
     waiting=true
     modal('joining','正在加入房间','<p>局域网　·　#'+lobby.room+'</p><button class="plain" data-action="close">取消</button>',{close:leave})
-    try{
-      socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/play')
-    }catch{leave();toast('无法连接，请检查局域网地址');return}
-    joinTimer=setTimeout(()=>{if(waiting){leave();toast('连接超时，请检查房主服务是否开启')}},7000)
-    socket.onopen=()=>send({type:'join',playerKey:playerId(),...config})
-    socket.onclose=e=>{if(playing||waiting){leave();toast(e.reason||'与房主的连接已断开')}}
-    socket.onmessage=e=>{
-      const data=JSON.parse(e.data)
-      if(data.type==='ready'){myId=data.id;return}
-      if(data.type==='funds'){
-        cacheRoomWallet(data.book)
-        leave()
-        lowFunds(data.cost,data.book.balance,()=>start(replay,true))
-        return
-      }
-      if(data.type==='wallet'){
-        roomBook=data.book
-        cacheRoomWallet(roomBook)
-        return
-      }
-      if(data.type==='gearResult'){
-        if(waitingOrder?.order===data.order){
-          const {callback}=waitingOrder
-          waitingOrder=null
-          callback(data)
-        }
-        return
-      }
-      if(data.type==='inventory'){
-        if(data.life===life)inventoryNotice(data.message)
-        return
-      }
-      if(myId===null||!timeline.accept(data,performance.now()))return
-      state=data
-      if(waiting&&!begin())return
-      sync()
-      if(data.finished)end()
-    }
+    const returning=!replay&&$('start').hasAttribute('data-returning')
+    roomLink=new RoomLink({playerKey:playerId(),...config,returning},{
+      socket:ws=>{socket=ws},
+      receive:data=>receiveRoom(data,replay),
+      interrupted:reconnecting,
+      countdown:seconds=>{$('rejoinSeconds').textContent=seconds},
+      closed:reason=>{leave();toast(reason)}
+    })
+    roomLink.connect()
   }else{
     simClock=new MatchClock()
     sim=Match.fromSettings(config)
@@ -264,6 +237,75 @@ function start(replay,cheap=false){
     localBook=soloBook()
     myId=sim.join(config,localBook).id
     sync()
+  }
+}
+function reconnecting(){
+  playing=paused=false
+  waiting=true
+  cancelAnimationFrame(frame)
+  clearRound()
+  clearInput()
+  unlock()
+  syncHearing()
+  resetHud()
+  view.reset()
+  timeline.reset()
+  state=me=myId=waitingOrder=heldLife=null
+  life=age=sendTimer=0
+  $('toast').hidden=true
+  modal('rejoin','正在恢复连接',
+    '<div class="rejoin-line" role="status"><strong>房间 #'+lobby.room+'</strong>'+
+    '<span>自动重试剩余 <b id="rejoinSeconds">'+REJOIN_SECONDS+'</b> 秒</span></div>'+
+    '<p>其他玩家仍在线时，AI 会暂时接管你的角色。所有人掉线时，战局暂停。</p>'+
+    '<p>如果开服窗口已关闭，请房主在原电脑、原目录重新启动服务，保持地址和端口不变。连接恢复后会自动返回本场。</p>'+
+    '<button class="plain" data-action="home">退出对局</button>',{home:leave},false,false)
+}
+function receiveRoom(data,replay){
+  if(data.type==='ready'){
+    myId=data.id
+    roomLink.resumed=data.resumed
+    roomLink.restored=data.restored
+    return
+  }
+  if(data.type==='funds'){
+    cacheRoomWallet(data.book)
+    leave()
+    lowFunds(data.cost,data.book.balance,()=>start(replay,true))
+    return
+  }
+  if(data.type==='wallet'){
+    roomBook=data.book
+    cacheRoomWallet(roomBook)
+    return
+  }
+  if(data.type==='gearResult'){
+    if(waitingOrder?.order===data.order){
+      const {callback}=waitingOrder
+      waitingOrder=null
+      callback(data)
+    }
+    return
+  }
+  if(data.type==='inventory'){
+    if(data.life===life)inventoryNotice(data.message)
+    return
+  }
+  if(myId===null||!timeline.accept(data,performance.now()))return
+  const lastState=state
+  state=data
+  const rejoined=waiting&&roomLink.resumed
+  if(waiting&&!begin())return
+  sync()
+  if(data.finished)return end()
+  if(rejoined)toast(roomLink.restored?'房主已恢复战局 · 已返回 #'+lobby.room:'已返回房间 #'+lobby.room+'，继续原队伍的对战')
+  else if(lastState&&!paused){
+    for(const p of data.players){
+      const old=lastState.players[p.id]
+      if(!old||p.id===myId)continue
+      if(p.takeover&&!old.takeover)toast(p.name+' 已掉线，AI 暂代')
+      else if(old.takeover&&!p.takeover&&old.seat===p.seat&&!p.bot)toast(p.name+' 已重新连接')
+      else if((!old.bot||old.takeover)&&old.seat!==p.seat)toast(old.name+' 已离开对局')
+    }
   }
 }
 function begin(){
@@ -275,7 +317,6 @@ function begin(){
     return false
   }
   waiting=false;playing=true;paused=false
-  clearTimeout(joinTimer)
   closeDialog()
   $('backdrop').hidden=$('lobby').hidden=true
   syncMusic()
@@ -404,7 +445,8 @@ function end(){
   $('toast').hidden=true
   playing=paused=false;clearInput();unlock()
   syncHearing()
-  if(socket){socket.onmessage=socket.onclose=null;socket.close();socket=null}
+  roomLink?.stop()
+  roomLink=null
   // Hold the last frame long enough for a final elimination to play out.
   // Only the presentation clock runs; match points and timers are final.
   const newest=Math.max(...state.players.filter(p=>p.hp<=0).map(p=>p.spawnIn))
@@ -648,4 +690,7 @@ refreshWallets()
 initMenu({start,leave,equip,resume,shopContext,holdShop,resize:()=>view?.resize(s),rule:()=>state?.bonusRule??s.bonusRule})
 window.addEventListener('storage',()=>{
   if(!playing&&!waiting){refreshWallets();syncLobby()}
+})
+window.addEventListener('online',()=>{
+  if(!playing&&!waiting)checkRoomWallet()
 })
