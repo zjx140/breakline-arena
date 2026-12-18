@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {createLootModel} from './models.js'
 import {equipment} from './gear.js'
-import {HEIGHT_RATIO,cloudRadius,flightPosition} from './utility.js'
+import {HEIGHT_RATIO,cloudRadius,flightPosition,flashVision,flashSway,previewThrow} from './utility.js'
 import {BALL_RADIUS} from './bounce.js'
 import {BlastView} from './blast-view.js'
 
@@ -158,39 +158,52 @@ class SmokePass{
   }
 }
 
-// Composite the already-rendered scene, including any smoke and the held
-// item. The HUD, camera orientation and player controls stay independent.
+// Project the host's aim through the current zoom and the inverse of the
+// shader's sampling transform. Only the sight moves with the primary image.
+export function flashFrame(player,reduced,camera,height){
+  const vision=flashVision(player,reduced)
+  if(!vision.time)return vision
+  const {right,up}=flashSway(vision.time)
+  const phase=vision.time*7.2
+  const roll=.05*vision.daze*Math.sin(phase)
+  const c=Math.cos(roll),s=Math.sin(roll)
+  // Reserve enough margin for every angle without pulsing the zoom on
+  // each change of direction. Use CSS pixels regardless of render quality.
+  const crop=1+vision.daze*(.02+.05*Math.max(camera.aspect,1/camera.aspect))
+  const scale=.5*height*camera.projectionMatrix.elements[5]*crop
+  return {...vision,phase,cos:c/crop,sin:s/crop,
+    aimX:(c*right+s*up)*scale,aimY:(s*right-c*up)*scale}
+}
+
+// Composite the scene, smoke and held item without changing mouse input.
 export class DazePass{
   constructor(){
     this.size=new T.Vector2()
     this.screen=new T.Scene()
     this.camera=new T.OrthographicCamera(-1,1,1,-1,0,1)
-    this.uniforms={picture:{value:null},amount:{value:0},aspect:{value:1},phase:{value:0}}
+    this.uniforms={picture:{value:null},amount:{value:0},aspect:{value:1},phase:{value:0},turn:{value:new T.Vector2()}}
     const material=new T.ShaderMaterial({
       uniforms:this.uniforms,vertexShader,depthTest:false,depthWrite:false,
       fragmentShader:`
         varying vec2 vUV;
         uniform sampler2D picture;
         uniform float aspect,amount,phase;
+        uniform vec2 turn;
         void main(){
           vec2 axes=vec2(aspect,1.);
           vec2 p=(vUV-.5)*axes;
           float edge=smoothstep(.04,.68,length(vUV-.5));
-          float roll=.033*amount*sin(phase);
-          float s=sin(roll),c=cos(roll);
-          // A small crop keeps all four corners covered as the image rolls.
-          float crop=1.+abs(s)*max(aspect,1./aspect)+.025*amount;
-          vec2 q=mat2(c,s,-s,c)*p/crop;
+          vec2 q=mat2(turn.x,turn.y,-turn.y,turn.x)*p;
           vec2 uv=.5+q/axes;
-          vec2 offset=vec2(.026*cos(phase*.73),.012*sin(phase*.89))+.022*q;
+          vec2 offset=vec2(.037*cos(phase*.73),.019*sin(phase*.89))+.030*q;
           offset*=amount/axes;
-          vec2 blur=amount*(.0016+.004*edge)/axes;
+          vec2 blur=amount*(.002+.0055*edge)/axes;
           vec3 primary=texture2D(picture,uv).rgb*.40;
           primary+=.15*(texture2D(picture,uv+blur).rgb+texture2D(picture,uv-blur).rgb
                        +texture2D(picture,uv+vec2(blur.x,-blur.y)).rgb
                        +texture2D(picture,uv+vec2(-blur.x,blur.y)).rgb);
           vec3 echo=texture2D(picture,uv+offset).rgb*.74+texture2D(picture,uv-.63*offset).rgb*.26;
-          vec3 color=mix(primary,echo,.46*amount);
+          vec3 color=mix(primary,echo,.50*amount);
           float grey=dot(color,vec3(.2126,.7152,.0722));
           color=mix(color,grey*vec3(.90,.98,1.08),.42*amount);
           color*=1.-.54*edge*amount;
@@ -216,7 +229,8 @@ export class DazePass{
     renderer.copyFramebufferToTexture(picture.value)
     this.uniforms.aspect.value=size.x/size.y
     this.uniforms.amount.value=vision.daze
-    this.uniforms.phase.value=vision.time*7.2
+    this.uniforms.phase.value=vision.phase
+    this.uniforms.turn.value.set(vision.cos,vision.sin)
     renderer.render(this.screen,this.camera)
   }
 }
@@ -284,6 +298,58 @@ function removeEffect(item){
   item.contact.material.dispose()
 }
 
+// Only the player lining up a throw sees this guide. World depth hides
+// the path behind cover, exactly like the live projectile.
+class ThrowGuide extends T.Group{
+  constructor(view){
+    super()
+    this.name='throw-guide'
+    const geometry=new T.BufferGeometry()
+    this.positions=new T.BufferAttribute(new Float32Array(128*3),3)
+    this.distances=new T.BufferAttribute(new Float32Array(128),1)
+    geometry.setAttribute('position',this.positions)
+    geometry.setAttribute('lineDistance',this.distances)
+    this.line=new T.Line(geometry,new T.LineDashedMaterial({
+      dashSize:.15,gapSize:.09,transparent:true,opacity:.95,depthWrite:false
+    }))
+    this.line.frustumCulled=false
+    this.marker=new T.Mesh(new T.RingGeometry(.105,.15,40),new T.MeshBasicMaterial({
+      transparent:true,opacity:.95,depthWrite:false
+    }))
+    this.dots=Array.from({length:6},()=>new T.Mesh(view.tail,this.marker.material))
+    this.add(this.line,this.marker,...this.dots)
+  }
+  update(level,p,kind,request,camera){
+    const key=[level.id,p.x,p.y,p.z,p.blind,kind,request.mode,request.yaw,request.pitch].join('/')
+    if(this.key!==key){
+      this.key=key
+      const {points,contacts,end}=previewThrow(level,p,kind,request)
+      let distance=0
+      for(const [i,q] of points.entries()){
+        if(i){
+          const prev=points[i-1]
+          distance+=Math.hypot(q.x-prev.x,q.y-prev.y,q.z-prev.z)
+        }
+        this.positions.setXYZ(i,q.x,q.y,q.z)
+        this.distances.setX(i,distance)
+      }
+      this.positions.needsUpdate=this.distances.needsUpdate=true
+      this.line.geometry.setDrawRange(0,points.length)
+      this.line.material.color.set(equipment[kind].color)
+      this.marker.material.color.copy(this.line.material.color)
+      this.marker.position.copy(end)
+      this.range=Math.hypot(end.x-p.x,end.z-p.z)
+      for(const [i,dot] of this.dots.entries()){
+        dot.visible=i<contacts.length
+        if(dot.visible)dot.position.copy(contacts[i])
+      }
+    }
+    this.marker.quaternion.copy(camera.quaternion)
+    this.marker.scale.setScalar(Math.max(.4,this.marker.position.distanceTo(camera.position)*.13))
+    for(const dot of this.dots)if(dot.visible)dot.scale.setScalar(.009*dot.position.distanceTo(camera.position))
+  }
+}
+
 export class UtilityView{
   constructor(){
     this.root=new T.Group()
@@ -297,9 +363,22 @@ export class UtilityView{
   }
   detach(){
     this.root.removeFromParent()
+    if(this.guide)this.guide.visible=false
     this.blasts.clear()
     for(const obj of this.items.values())removeEffect(obj)
     this.items.clear()
+  }
+  aim(level,player,kind,request,camera){
+    if(request&&!this.guide){
+      this.guide=new ThrowGuide(this)
+      this.root.add(this.guide)
+    }
+    if(!this.guide)return
+    this.guide.visible=!!request
+    if(request){
+      this.guide.update(level,player,kind,request,camera)
+      return this.guide.range
+    }
   }
   render(renderer,scene,camera,state,level){
     if(this.root.parent!==scene)scene.add(this.root)

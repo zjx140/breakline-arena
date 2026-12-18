@@ -1,17 +1,68 @@
 import {STEP} from './match.js'
-import {flightPosition,pulsePosition} from './utility.js'
+import {current} from './gear.js'
+import {RESPAWN} from './rules.js'
+import {flightPosition,pulsePosition,SMOKE_SECONDS,EXPLOSION_SECONDS} from './utility.js'
+import {maxPoseSpan,positionAt,blindAt} from './throw-pose.js'
 
 const mix=(a,b,t)=>a+(b-a)*t
-const position=(a,b,t)=>({x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),z:mix(a.z,b.z,t)})
+const blastTimeout=e=>EXPLOSION_SECONDS[e.weapon]+.35
 
-function playerPose(a,b,t){
+function adjacent(a,b,t,span,samples){
+  const offset=Math.min(span-1,Math.floor(span*t+1e-9))
+  const age=span-offset
+  return {left:offset===0?a:(samples[age-1]??b),right:age===1?b:(samples[age-2]??b),
+    f:Math.max(0,span*t-offset)}
+}
+function movement(a,b,t,span,samples){
+  if(!(samples?.length>=span-1))return positionAt(a,b,t)
+  const {left,right,f}=adjacent(a,b,t,span,samples)
+  return {...positionAt(left,right,f),vy:mix(left.vy,right.vy,f),grounded:left.grounded,moving:left.moving}
+}
+
+// A life carries one pulse. Its owner cannot fire the replacement weapon
+// during the flight. Keep the complete multi-target award on the same
+// side of impact as the shockwave, even if the owner falls later.
+function pulseStats(players,a,b,e,pending){
+  const p=players[e.id],source=(pending?a:b).players[e.id]
+  if(!p||!source||p.seat!==e.seat||p.life!==e.life||source.seat!==e.seat||source.life!==e.life)return
+  const {damage,kills,bestStreak,bonusPoints}=source
+  const streak=p.hp<=0?0:pending?source.streak:e.streak
+  if(p.damage!==damage||p.streak!==streak)
+    players[e.id]={...p,damage,kills,bestStreak,bonusPoints,streak}
+}
+
+function playerPose(a,b,t,tick,lag,elapsed,span,samples,motion){
   // Never blend two people sharing a slot, two lives, a teleport or a fall.
-  if(!a||a.seat!==b.seat||a.life!==b.life)return b
+  if(!a||a.seat!==b.seat)return b
+  if(a.life!==b.life){
+    if(a.hp<=0&&b.hp>0&&tick<b.spawnTick)return {...a,spawnIn:(b.spawnTick-tick)*STEP}
+    return b
+  }
   if(a.hp<=0&&b.hp<=0)return {...b,spawnIn:mix(a.spawnIn,b.spawnIn,t)}
+  if(a.hp>0&&b.hp<=0&&b.fall?.tick!==undefined){
+    if(tick<b.fall.tick)return motion?{...a,...movement(a,b,t,span,motion)}:a
+    return {...b,spawnIn:Math.min(RESPAWN,b.spawnIn+lag)}
+  }
   if(a.hp<=0||b.hp<=0||Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)>2)return b
-  const turn=b.yaw-a.yaw
-  return {...b,...position(a,b,t),yaw:a.yaw+Math.atan2(Math.sin(turn),Math.cos(turn))*t,
-    pitch:mix(a.pitch,b.pitch,t),recoilX:mix(a.recoilX,b.recoilX,t),recoilY:mix(a.recoilY,b.recoilY,t)}
+  // Human yaw accumulates without wrapping. Interpolate adjacent simulation
+  // samples, preserving both a reversal and a fast turn past half a circle.
+  const recorded=samples?.length>=span-1&&a.slot===b.slot&&a.inventoryVersion===b.inventoryVersion
+  const {left,right,f}=recorded?adjacent(a,b,t,span,samples):{left:a,right:b,f:t}
+  const turn=right.yaw-left.yaw
+  const pose={...b,...movement(a,b,t,span,motion),yaw:left.yaw+(recorded?turn:Math.atan2(Math.sin(turn),Math.cos(turn)))*f,
+    pitch:mix(left.pitch,right.pitch,f),aim:recorded?left.aim:b.aim,
+    recoilX:mix(left.recoilX,right.recoilX,f),recoilY:mix(left.recoilY,right.recoilY,f)}
+  // Align both views and the magazine counter with the actual reload
+  // interval, even when a broadcast straddles its start or completion.
+  if(b.reload>0){
+    const duration=current(b).load
+    pose.reload=b.reload+lag>duration+1e-9?0:Math.min(duration,b.reload+lag)
+  }else if(a.reload>elapsed+1e-9&&a.slot===b.slot&&a.inventoryVersion===b.inventoryVersion){
+    pose.reload=a.reload-elapsed
+    pose.ammo=a.ammo
+    pose.reserve=a.reserve
+  }
+  return pose
 }
 
 function flightPose(a,b,t,lag){
@@ -51,13 +102,25 @@ function effectsAt(a,b,tick,t,lag){
       const p=a.projectiles.find(p=>p.id===e.id)
       if(!p)continue
       const trail=p.trail.slice(),turn=e.contact?.age>p.age?e.contact:null
-      if(turn&&turn.age<e.endAge)trail.push(turn)
+      if(e.endTrail){
+        for(const sample of e.endTrail)if(sample.age>p.age)trail.push(sample)
+      }else if(turn&&turn.age<e.endAge)trail.push(turn)
       trail.push({x:e.x,y:e.y,z:e.z,age:e.endAge})
-      const end={...p,age:e.endAge,trail,lastBounce:turn??p.lastBounce,bounces:p.bounces+Number(!!turn)}
-      projectiles.push(flightPose(p,end,t,Math.max(0,e.endAge-p.age-elapsed)))
+      const end={...p,age:e.endAge,trail,rotation:e.endRotation??p.rotation,
+        lastBounce:turn??p.lastBounce,bounces:p.bounces+Number(!!turn)}
+      const fraction=Math.min(1,elapsed/(e.endAge-p.age))
+      projectiles.push(flightPose(p,end,fraction,Math.max(0,e.endAge-p.age-elapsed)))
     }
   }
-  return {projectiles,pulses,explosions,clouds:b.clouds.filter(started).map(aged)}
+  const clouds=b.clouds.filter(started).map(aged)
+  // The latest packet can already be clear while the displayed time is
+  // still just before expiry. Retain the tail until its actual last tick.
+  for(const cloud of a.clouds){
+    if(b.clouds.some(c=>c.id===cloud.id))continue
+    const age=cloud.age+(tick-a.tick)*STEP
+    if(age<SMOKE_SECONDS-1e-8)clouds.push({...cloud,age})
+  }
+  return {projectiles,pulses,explosions,clouds}
 }
 
 // Network state remains authoritative for input and inventories. Only the
@@ -65,6 +128,8 @@ function effectsAt(a,b,tick,t,lag){
 export class RoomTimeline{
   reset(){
     this.previous=this.latest=null
+    this.pulseHits=[]
+    this.unseen=new Map()
     this.lastTick=this.lastSeq=0
   }
   constructor(){this.reset()}
@@ -72,8 +137,14 @@ export class RoomTimeline{
     if(!Number.isSafeInteger(state.frame))return true
     const p=this.latest
     if(p&&(state.frame<=p.frame||state.tick<p.tick||state.round<p.round))return false
+    if(state.round!==p?.round||state.intermission||state.finished)this.unseen.clear()
+    // A paused client still receives packets. Bound the visual backlog even
+    // if no frame is sampled until the player returns to the match.
+    for(const [id,{e,start}] of this.unseen){
+      if(start===undefined?(state.tick-e.tick)*STEP>blastTimeout(e):now-start>=180)this.unseen.delete(id)
+    }
     const span=p&&state.tick-p.tick
-    this.previous=p&&span>0&&span<=4&&state.round===p.round&&!state.finished&&
+    this.previous=p&&span>0&&span<=maxPoseSpan&&state.round===p.round&&!state.finished&&
       !p.intermission&&!state.intermission&&now-this.arrived<180?p:null
     this.arrived=now
     this.latest=state
@@ -84,23 +155,91 @@ export class RoomTimeline{
       this.lastSeq=e.seq
       return true
     })
+    // Game event playback empties state.events before the next render.
+    this.pulseHits=this.previous?state.events.filter(e=>e.type==='hit'&&e.weapon==='orb'):[]
+    for(const e of state.events){
+      if(e.type!=='effect'||!Object.hasOwn(EXPLOSION_SECONDS,e.weapon)||state.intermission||state.finished||
+          !Number.isSafeInteger(e.projectile)||!Number.isSafeInteger(e.tick)||(state.tick-e.tick)*STEP>blastTimeout(e))continue
+      this.unseen.set(e.projectile,{e,received:now})
+    }
     return true
   }
   sample(now){
+    const shown=this.interpolate(now)
+    if(!shown||!this.unseen.size)return shown
+    let explosions=shown.explosions
+    for(const [id,entry] of this.unseen){
+      const {e,received}=entry
+      if(shown.tick<e.tick)continue
+      const duration=EXPLOSION_SECONDS[e.weapon]
+      const active=shown.explosions.find(b=>b.id===id)
+      if(entry.start===undefined){
+        // Usually the authoritative frame already contains the blast.
+        // Remember its first presentation so it cannot be shown twice.
+        if(active&&active.age<duration-.08){
+          this.unseen.delete(id)
+          continue
+        }
+        // Multiple room packets may arrive between renders, skipping the
+        // entire effect. Allow a short visual tail for recent events only.
+        if(now-received>blastTimeout(e)*1000){
+          this.unseen.delete(id)
+          continue
+        }
+        entry.start=now
+      }
+      const progress=(now-entry.start)/180
+      if(progress>=1){this.unseen.delete(id);continue}
+      const age=duration*(.12+.88*progress)
+      const blast={id,kind:e.weapon,x:e.x,y:e.y,z:e.z,owner:e.id,seat:e.seat,life:e.life,tick:e.tick,age}
+      explosions=explosions.filter(b=>b.id!==id)
+      explosions.push(blast)
+    }
+    if(explosions===shown.explosions)return shown
+    return {...shown,explosions,bursts:explosions.filter(b=>b.kind==='flash')}
+  }
+  interpolate(now){
     const a=this.previous,b=this.latest
     if(!a)return b
     const span=b.tick-a.tick
     const elapsed=Math.max(0,now-this.arrived)/(1000*STEP)
-    const tick=this.lastTick=Math.max(a.tick,this.lastTick,Math.min(b.tick,b.tick-2+elapsed))
+    // A clock value like 7.999999999999999 represents tick 8. Use one
+    // boundary for movement, the visual burst, health and hit feedback.
+    const raw=b.tick-2+elapsed,nearest=Math.round(raw)
+    const tick=this.lastTick=Math.max(a.tick,this.lastTick,Math.min(b.tick,Math.abs(raw-nearest)<1e-9?nearest:raw))
     if(tick===b.tick)return b
     const t=(tick-a.tick)/span,lag=(b.tick-tick)*STEP
     const effects=effectsAt(a,b,tick,t,lag)
     const pendingFlash=b.explosions.some(e=>e.kind==='flash'&&e.tick>tick)
     const players=b.players.map((p,i)=>{
-      const old=a.players[i],pose=playerPose(old,p,t)
-      if(pendingFlash&&old?.seat===p.seat&&old.life===p.life&&p.blind>old.blind)return {...pose,blind:old.blind}
-      return pose
+      const old=a.players[i],pose=playerPose(old,p,t,tick,lag,(tick-a.tick)*STEP,span,b.aimSamples?.[i],b.motionSamples?.[i])
+      if(!old||old.seat!==p.seat||old.life!==p.life||old.hp<=0||p.hp<=0||!(old.blind||p.blind))return pose
+      // A burst or its expiry may occur halfway between two packets.
+      // Count time from the active side instead of stretching it to fill
+      // the packet interval, or applying a future flash too soon.
+      return {...pose,blind:blindAt(old,p,(tick-a.tick)*STEP,lag,pendingFlash)}
     })
-    return {...b,...effects,tick,players,bursts:effects.explosions.filter(e=>e.kind==='flash')}
+    let score=b.score
+    // Sample the combat results at the same instant as the wave. Living
+    // poses start with the new snapshot. Just before a fall, playerPose
+    // instead starts with the old snapshot, so apply earlier hits forward.
+    for(const e of this.pulseHits){
+      const pending=e.tick>tick
+      pulseStats(players,a,b,e,pending)
+      const victim=players[e.to]
+      if(!victim||victim.life!==e.toLife||victim.seat!==e.toSeat)continue
+      if(pending){
+        if(score===b.score)score=b.score.slice()
+        score[victim.team]+=e.points
+      }
+      const beforeFall=b.players[e.to].hp<=0&&victim.hp>0
+      if(pending!==beforeFall){
+        const sign=pending?1:-1
+        players[e.to]={...victim,hp:victim.hp+sign*e.amount,armor:victim.armor+sign*e.absorbed}
+      }
+    }
+    // The throw validator must use the same two positions as the guide.
+    const poseFrom=b.motionSamples?Math.floor(tick):a.tick,poseTo=b.motionSamples?Math.ceil(tick):b.tick
+    return {...b,...effects,tick,poseFrom,poseTo,players,score,bursts:effects.explosions.filter(e=>e.kind==='flash')}
   }
 }

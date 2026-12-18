@@ -15,7 +15,7 @@ test('rendered flash mix ducks ongoing effects, restores them and fades out a si
     const {createFlashAudio}=await import(url)
     const rate=48000
     async function render(volume,changes=[],duration=seconds){
-      const ctx=new OfflineAudioContext(2,rate*3,rate)
+      const ctx=new OfflineAudioContext(2,rate*(seconds+1),rate)
       const mix=createFlashAudio(ctx,seconds)
       // The left channel carries the probe plus the mono ring. The right
       // isolates the ring, even while the gain on the probe is changing.
@@ -43,12 +43,12 @@ test('rendered flash mix ducks ongoing effects, restores them and fades out a si
         }
         return {gain:sum*4/count,ring:Math.sqrt(energy/count)}
       }
-      return [.03,.16,.4,.74,1.15,1.5,1.9,2.24,2.46,2.56,2.85].map(windowAt)
+      return [.03,.16,.4,.74,1.15,2.1,3.1,4.1,5.1,6.04,6.18].map(windowAt)
     }
     return {
       full:await render(1),half:await render(.5),muted:await render(0),
       cancelled:await render(1,[[.52,0,1]]),silenced:await render(1,[[.52,1.98,0]]),
-      repeat:await render(1,[[.7,1.4,1],[1,1.5,1]],.95),
+      repeat:await render(1,[[.7,seconds-.6,1],[1,seconds-.9,1]],.95),
       weak:await render(1,[],.48)
     }
   },{url:'data:text/javascript;base64,'+src.toString('base64'),seconds:FLASH_SECONDS})
@@ -57,7 +57,7 @@ test('rendered flash mix ducks ongoing effects, restores them and fades out a si
   assert.ok(restored(full[0])&&restored(full.at(-1)))
   assert.ok(full[1].gain>.19&&full[1].gain<.23)
   assert.ok(full[1].ring>.01&&full[1].ring<.02)
-  for(let i=2;i<=8;i++){
+  for(let i=2;i<full.length-1;i++){
     assert.ok(full[i].gain>full[i-1].gain)
     assert.ok(full[i].ring<full[i-1].ring)
     assert.ok(Math.abs(half[i].ring/full[i].ring-.5)<.03)

@@ -17,6 +17,7 @@ function fixture(t,rule){
     match.inputs[p.id]=inputFor(p,{fire:true})
     match.tick()
     delete match.inputs[p.id]
+    while(match.pulses.length)match.tick()
     const {events}=match.snapshot()
     return {
       hits:events.filter(e=>e.type==='hit'),

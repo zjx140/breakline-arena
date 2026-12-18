@@ -1,0 +1,117 @@
+import {prices,quote,chargeFor,itemName,STARTING_GOLD,MIN_KIT,RELIEF_TARGET,RESPAWN_PERCENT,COINS_PER_POINT} from './economy.js'
+import {weapons,kinds,modeName} from './gear.js'
+
+export const gold=value=>Number(value).toLocaleString('zh-CN')
+const coin='<i class="coin" aria-hidden="true"></i>'
+const badge=n=>'<span class="cash">'+coin+gold(n)+'</span>'
+export function priceLabel(id,ctx){
+  const price=chargeFor(id,ctx.owned,ctx.discount)
+  return '<em class="price'+(price?'':' paid')+'" data-price="'+price+'">'+
+    (price?coin+gold(price):prices[id]?'已购':'免费')+'</em>'
+}
+
+export function priceBar(gear,ctx,canBudget=false){
+  const bill=quote(gear,ctx.owned,ctx.discount)
+  const after=ctx.balance-bill.total
+  const when=ctx.between?'下局启用':ctx.inMatch?'下次复活':'开场扣款'
+  const hint=ctx.discount?'<b class="sale">复活 '+RESPAWN_PERCENT/10+' 折<span id="shopTimer"></span></b>':
+    ctx.owned.length?'本场已购物品免费':'整场只收一次配装费'
+  const budget=canBudget?(ctx.owned.length?'<button data-action="restore" class="budget-choice">恢复原配</button>':
+    '<button data-action="economy" class="budget-choice">经济配装</button>'):''
+  const detail=bill.items.map(item=>itemName(item.id)+' '+(item.cost?gold(item.cost):'已购')).join(' · ')
+  return '<div class="purchase" data-cost="'+bill.total+'" data-short="'+(after<0)+'" title="'+detail+'">'+
+    '<div class="shop-funds">余额 '+badge(ctx.balance)+budget+'</div><div class="shop-offer">'+hint+'</div>'+
+    '<div class="shop-amount"><span>'+when+' '+badge(bill.total)+'</span><small>'+
+    (after<0?'还差 '+gold(-after):(bill.saved?'已省 '+gold(bill.saved)+' · ':'')+'扣后 '+gold(after))+'</small></div></div>'
+}
+
+const labels={welcome:'首次赠金',entry:'初始配装',change:'新增装备',discount:'复活折扣换装',income:'战力收入',aid:'救济金'}
+const expense=n=>(n?'−':'')+gold(n)
+function netChange({earned,spent,aid=0}){
+  const net=earned+aid-spent
+  return '<span class="net-change">净变化 <b class="'+(net>0?'gain':net<0?'expense':'')+'">'+
+    (net>0?'+':net<0?'−':'')+gold(Math.abs(net))+'</b></span>'
+}
+function saveWarning(lan,pending){
+  if(pending==='host')return '<p class="save-warning" role="alert">余额已更新，房主存档正在重试。请保持房主服务运行，稍后重新打开金币账户核对。</p>'
+  if(pending==='cached')return '<p class="save-warning" role="alert">暂时无法与房主核对余额，当前显示上次缓存。连接原房主后重新打开金币账户即可核对，无需开局。</p>'
+  return '<p class="save-warning" role="alert">'+(lan?
+    '房主已保存联机余额，本机缓存写入失败。请保留此页面并检查浏览器存储权限。':
+    '金币暂存在当前页面，请先恢复浏览器存储权限或释放空间，再打开金币账户重试保存。')+'</p>'
+}
+// Older saves have only the ledger. Reconstruct a display-only receipt
+// when a complete set of contiguous entries reconciles exactly.
+function priorReceipt(entries,index){
+  const credit=entries[index]
+  const subsidy=entries[index-1]
+  const aid=subsidy?.kind==='aid'&&subsidy.round===credit.round?subsidy.amount:0
+  const balance=credit.balance+aid
+  let spent=0,prior=credit.balance-credit.amount
+  for(const e of entries.slice(index+1)){
+    if(e.round!==credit.round||e.balance!==prior||e.amount>0||!['entry','change','discount'].includes(e.kind))break
+    spent-=e.amount
+    prior-=e.amount
+    if(e.kind==='entry')return {opening:prior,spent,aid,balance}
+  }
+}
+function lastReceipt(wallet){
+  const index=wallet.entries.findIndex(e=>e.kind==='income')
+  const entry=wallet.entries[index]
+  if(!entry)return ''
+  const r=entry.receipt??priorReceipt(wallet.entries,index)
+  if(!r)return '<div class="last-credit">上局战力收入 <b class="gain">+'+gold(entry.amount)+'</b>　入账后 '+gold(entry.balance)+'</div>'
+  return '<div class="last-credit"><div>上局战力收入 <b class="gain">+'+gold(entry.amount)+'</b>　配装支出 '+
+    expense(r.spent)+(r.aid?'　救济 +'+gold(r.aid):'')+'</div><div>开局前 '+gold(r.opening)+
+    ' → 结算后 '+gold(r.balance)+'　'+netChange({...r,earned:entry.amount})+'</div></div>'
+}
+function priceList(){
+  const rows=Object.keys(prices).filter(id=>prices[id]).map(id=>{
+    const w=weapons[id]
+    const type=w?kinds[w.kind]+' · '+modeName(w.mode):id.startsWith('armor')?'护甲':id==='flare'||id==='drift'?'核心':'配件'
+    return '<tr data-product="'+id+'"><th scope="row">'+itemName(id)+'<small>'+type+'</small></th>'+
+      '<td>'+gold(prices[id])+'</td><td>'+gold(chargeFor(id,[],true))+'</td></tr>'
+  }).join('')
+  return '<details class="price-list"><summary>装备价目表 <span>原价与复活价</span></summary>'+
+    '<div tabindex="0"><table><thead><tr><th>装备</th><th>原价</th><th>复活 8 折</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+    '<p>光刃、脉冲弹与标准核心免费。枪支按游戏伤害、开火模式、射速和弹量等属性定价。</p></details>'
+}
+export function walletPage(wallet,lan,pending=false){
+  const rows=wallet.entries.filter(e=>Object.hasOwn(labels,e.kind)).map(e=>{
+    const positive=e.amount>=0
+    return '<div class="cash-entry"><span>'+labels[e.kind]+(e.round?' · 第 '+Number(e.round)+' 局':'')+'</span>'+
+      '<b class="'+(positive?'gain':'expense')+'">'+(positive?'+':'−')+gold(Math.abs(e.amount))+'</b><small>余额 '+gold(e.balance)+'</small></div>'
+  }).join('')
+  return '<div class="wallet-head"><small>'+(lan?'局域网 · 房主存档':'人机 · 本机存档')+'</small><strong>'+badge(wallet.balance)+'</strong>'+
+    '<span>首玩赠送 '+gold(STARTING_GOLD)+' 金币</span></div>'+
+    (pending?saveWarning(lan,pending):'')+lastReceipt(wallet)+
+    '<div class="wallet-rules"><p><b>每局收入</b>敌方每减少 1 点战力，队内每人各得 '+COINS_PER_POINT+' 金币。中途加入也享受本局全额收入。</p>'+
+    '<p><b>按场购买</b>一场打 1–10 局，初始配装只扣一次。换局、复活、换回本场已购物品都免费。试选和地面拾取也免费。</p>'+
+    '<p><b>复活优惠</b>阵亡等待时确认换装，新物品享 '+RESPAWN_PERCENT/10+' 折，实际复活时扣款。</p>'+
+    '<p><b>低余额救济</b>局后不足 '+gold(MIN_KIT)+' 时补到 '+gold(RELIEF_TARGET)+'。本场已购装备继续保留。</p></div>'+
+    priceList()+'<h3>最近收支</h3><div class="cash-log">'+rows+'</div>'+
+    '<p class="wallet-foot">人机与局域网分开记账。'+(lan?'使用同一浏览器和房主地址即可继续使用存档。':'清除浏览器存储会清除本机金币。')+'</p>'
+}
+
+export function roundMoney(book,state){
+  const row=book.receipts?.find(r=>r.round===state.round)
+  if(!row)return ''
+  return '<div id="roundMoney"><b>每人 +'+gold(row.earned)+'</b><span>本局支出 '+expense(row.spent)+'</span>'+
+    (row.aid?'<b>救济 +'+gold(row.aid)+'</b>':'')+netChange(row)+badge(book.balance)+
+    '<small>下局沿用本场已购装备免费</small></div>'
+}
+
+export function totalMoney(book){
+  if(!book?.receipts?.length)return null
+  const sums={earned:0,spent:0,saved:0,aid:0,balance:book.balance}
+  for(const row of book.receipts)for(const k of ['earned','spent','saved','aid'])sums[k]+=row[k]
+  return sums
+}
+export function moneyReport(totals,pending=false,lan=false){
+  if(!totals)return ''
+  const {earned,spent,aid,saved,balance}=totals
+  return '<div id="moneyReport"><span>战力收入 <b class="gain">+'+gold(earned)+'</b></span>'+
+    '<span>配装支出 <b>'+expense(spent)+'</b></span>'+
+    (saved?'<span>折扣已省 <b>'+gold(saved)+'</b></span>':'')+
+    (aid?'<span>救济金 <b class="gain">+'+gold(aid)+'</b></span>':'')+
+    netChange(totals)+'<span>余额 '+badge(balance)+'</span></div>'+(pending?saveWarning(lan,pending):'')
+}

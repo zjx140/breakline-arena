@@ -20,6 +20,7 @@
       <button data-page="career">生涯战绩</button>
     </nav>
     <div class="tools">
+      <button id="wallet" title="金币账户与收支明细" aria-label="金币账户"><i class="coin" aria-hidden="true"></i><b id="coins"></b><span>金币</span></button>
       <button id="profile" title="修改昵称"><i class="avatar"></i><span id="nickname">先锋</span><i data-icon="edit"></i></button>
       <button class="icon" id="sound" aria-label="音效" title="音效"><i data-icon="volume"></i></button>
       <button class="icon" id="settings" aria-label="游戏设置" title="游戏设置"><i data-icon="settings"></i></button>
@@ -35,7 +36,7 @@
         <i data-icon="bot"></i><div><small id="modeTag">对战模式</small><strong id="modeTitle">人机对战</strong></div>
         <span id="modeDetail">普通</span><i data-icon="down"></i>
       </button>
-      <button id="start" class="cta"><i data-icon="play"></i><strong>开始对战</strong><span class="stripes"></span></button>
+      <button id="start" class="cta"><i data-icon="play"></i><strong>开始对战</strong><span id="entryCost"></span><span class="stripes"></span></button>
     </div>
   </main>
   <footer>
@@ -51,8 +52,10 @@
   <div id="hud">
     <div id="zoom" hidden></div><div id="damage"></div><div id="names"></div>
     <div id="target" aria-hidden="true" hidden></div>
+    <div id="throwGuide" hidden><b id="throwLabel"></b><span id="throwBars" aria-hidden="true"><i></i><i></i><i></i></span><span id="throwHint"></span></div>
     <div id="radar"><canvas width="330" height="310" id="mini"></canvas><small id="location"></small>
       <div id="stock"><small>场上</small><b>烟 <span id="smokeCount">3</span></b><b>闪 <span id="flashCount">3</span></b></div>
+      <div id="cashHud" aria-label="金币余额"><i class="coin" aria-hidden="true"></i><span id="hudCoins"></span></div>
       <div id="routeHint" hidden></div></div>
     <div id="supplyPanel" hidden>
       <div id="inventoryNotice" role="status" hidden></div>
@@ -76,6 +79,7 @@
       <div><strong id="ammo"></strong><span id="reserve"></span></div>
     </div>
     <div id="slots"></div><div id="hint"></div><div id="respawn" hidden></div>
+    <button id="respawnShop" hidden>换装 8 折</button>
     <div id="flashVeil" hidden></div>
     <div id="visionStatus" hidden></div>
   </div>

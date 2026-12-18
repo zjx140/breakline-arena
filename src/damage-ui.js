@@ -6,7 +6,7 @@ export function damageLabel(w,kit) {
   return `<b class="damage-label ${coreOf(kit)}">伤害 ${damageText(w,kit)}</b>`
 }
 
-export function coreControls(w,kit,actions,change) {
+export function coreControls(w,kit,actions,change,price=()=>{}) {
   const current=coreOf(kit)
   const delta=damageOf(w,kit)-w.damage
   const total=w.pellets>1?`<small>全中 ${damageOf(w,kit)*w.pellets}</small>`:''
@@ -17,6 +17,7 @@ export function coreControls(w,kit,actions,change) {
     return `<button class="core-choice ${id}" data-action="${id}" aria-pressed="${id===current}">
       <strong>${core.name} ${changeInDamage?sign(changeInDamage):'±0'}</strong>
       <small>${speed?'移速 '+sign(speed)+'%':'原始移速'}</small>
+      ${price(id)??''}
     </button>`
   }).join('')
   return `<div class="core-config">

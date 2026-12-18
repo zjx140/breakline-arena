@@ -16,6 +16,7 @@ let raw
 try {raw=JSON.parse(localStorage.getItem('breakline-v1'))} catch {}
 export const settings={name:'先锋',difficulty:1,volume:55,muted:false,sensitivity:100,quality:1,color:0,history:[],...raw,...validateGear(raw)}
 settings.name=nameOf(settings.name)
+settings.sensitivity=Number.isFinite(raw?.sensitivity)?Math.max(20,Math.min(220,raw.sensitivity)):100
 settings.roundCount=roundCount(raw?.roundCount)
 settings.bonusRule=bonusSettings(raw?.bonusRule)
 settings.mods=cleanMods(raw?.mods)

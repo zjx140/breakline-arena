@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
 import {Match,STEP} from '../../src/match.js'
 import {RESPAWN} from '../../src/rules.js'
-import {launch,advanceEffects,FLIGHT_SECONDS} from '../../src/utility.js'
+import {launch,advanceEffects,FLIGHT_SECONDS,FLASH_SECONDS,DAZE_SECONDS} from '../../src/utility.js'
 
 const room=new Match(1,'harbor',undefined,()=>.3)
 const me=room.join({}),other=room.join({name:'云端'})
@@ -38,6 +38,13 @@ try{
   await p.locator('#names .enemy').filter({hasText:other.name}).waitFor({state:'visible'})
 
   const status=p.locator('#visionStatus')
+  const sight=()=>p.locator('#target').evaluate(el=>{
+    const r=el.getBoundingClientRect()
+    const x=r.x+r.width/2-innerWidth/2,y=r.y+r.height/2-innerHeight/2
+    const scope=getComputedStyle(document.getElementById('zoom'),'::before').translate
+    return {x,y,distance:Math.hypot(x,y),scope}
+  })
+  const opacity=()=>p.locator('#flashVeil').evaluate(el=>Number(getComputedStyle(el).opacity))
   const shot=name=>p.screenshot({path:'.qa/daze-'+name+'.jpg',quality:92})
   async function update(blind,hp=100,label=/眩晕/){
     Object.assign(me,{blind,hp,spawnIn:hp?0:RESPAWN})
@@ -78,27 +85,66 @@ try{
     return {delta:total/original.length,ghosts}
   }
   const baseline=await pixels()
+  assert.equal((await sight()).distance,0)
   await shot('normal')
-  await update(1.8,100,/视野干扰/)
-  await update(.85)
+  await update(FLASH_SECONDS,100,/闪光致盲.*2\.0/)
+  assert.equal(await opacity(),1)
+  await shot('white')
+  await update(DAZE_SECONDS+.01,100,/闪光致盲.*0\.1/)
+  assert.equal(await opacity(),1)
+  await update(DAZE_SECONDS,100,/眩晕中.*4\.0/)
+  assert.equal(await opacity(),1)
+  await update(DAZE_SECONDS-.05)
+  assert.ok(await opacity()<1)
+  const peak=2.8
+  await update(peak)
+  const right=await sight()
+  assert.ok(right.x>12&&Math.abs(right.y)>2)
   const active=compare(baseline,await pixels())
   await shot('active')
+  await update(2.4)
+  const left=await sight()
+  assert.ok(left.x<-10&&left.y>3)
+  await update(.5)
+  assert.ok((await sight()).distance<3)
+  await shot('fading')
   await p.emulateMedia({reducedMotion:'reduce'})
-  await update(.85)
+  await update(peak)
+  assert.ok((await sight()).distance>10,'reduced motion removes camera roll without hiding the aim point')
   const reduced=compare(baseline,await pixels())
   await p.locator('#flashVeil').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)))
   await shot('reduced')
   await p.emulateMedia({reducedMotion:'no-preference'})
   await update(0)
+  assert.equal((await sight()).distance,0)
   const clear=compare(baseline,await pixels())
   console.log('Daze WebGL comparisons', {active,reduced,clear})
   // Allow for small idle motions of the visible characters and pickups.
   assert.ok(active.delta>8&&active.ghosts>2000)
   for(const off of [reduced,clear])assert.ok(off.delta<3&&off.ghosts<1000)
 
-  await update(.85)
+  Object.assign(me,{primary:'awp',aim:true})
+  me.ammo[0]=5
+  me.reserve[0]=30
+  await update(peak)
+  await p.waitForSelector('#target[data-scoped=true]')
+  await p.waitForFunction(()=>document.getElementById('target').getBoundingClientRect().x+50-innerWidth/2>60)
+  const scoped=await sight()
+  const [scopeX,scopeY]=scoped.scope.split(' ').map(parseFloat)
+  assert.ok(Math.hypot(scopeX-scoped.x,scopeY-scoped.y)<.1)
+  assert.ok(scoped.distance>3*right.distance)
+  await shot('scope')
+  await update(0)
+  assert.equal((await sight()).distance,0)
+  assert.equal((await sight()).scope,'none')
+  Object.assign(me,{primary:'ak',aim:false})
+  me.ammo[0]=30
+  me.reserve[0]=90
+  await update(peak)
+  await p.waitForSelector('#target[data-scoped=false]')
+  console.log('Sight in CSS pixels during opposite swings and while zoomed',{right,left,scoped})
   await p.setViewportSize({width:880,height:540})
-  await update(.85)
+  await update(peak)
   const resized=await pixels()
   await update(0)
   const normal=await pixels()
@@ -107,16 +153,20 @@ try{
   launch(room,me,'smoke')
   for(let i=0;i<Math.ceil((FLIGHT_SECONDS.smoke+.7)/STEP);i++)advanceEffects(room,STEP)
   assert.equal(room.clouds.length,1)
-  await update(.85)
+  await update(peak)
   const combined=await pixels()
   assert.ok(compare(resized,combined).delta>2)
   assert.ok(compare(normal,combined).ghosts>1000)
   room.clouds=[]
-  await update(.85,0)
+  await update(peak,0)
   assert.ok(await p.isVisible('#respawn'))
+  assert.equal(await p.locator('#target').evaluate(el=>el.style.translate),'')
   const dead=await pixels()
   await update(0,0)
   assert.ok(compare(dead,await pixels()).delta<3)
+  me.life++
+  await update(0)
+  assert.equal((await sight()).distance,0)
   assert.deepEqual(errors,[])
   console.log('Flash daze, reduced motion, recovery, resize and death passed')
 }finally{await browser.close()}

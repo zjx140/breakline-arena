@@ -5,7 +5,7 @@ import {maps} from '../src/maps.js'
 import {botInput} from '../src/bots.js'
 import {current,equipment,hasSlot,limitedIds,validateGear,EMPTY_SLOT} from '../src/gear.js'
 import {utilityZones} from '../src/supply-layout.js'
-import {launch,SMOKE_SECONDS,FLASH_SECONDS,FLIGHT_SECONDS,FULL_WHITE_SECONDS,cloudRadius,smokeBetween,inSmoke,flashVision} from '../src/utility.js'
+import {launch,SMOKE_SECONDS,FLASH_SECONDS,FLIGHT_SECONDS,FULL_WHITE_SECONDS,DAZE_SECONDS,cloudRadius,smokeBetween,inSmoke,flashVision} from '../src/utility.js'
 import {DROP_LIFE,LOOT_DELAY,MAX_DROPS,nearby} from '../src/supplies.js'
 
 function round(mapId='harbor',roll=()=>.1){
@@ -202,25 +202,47 @@ test('flash affects exposed players including owner and teammates, respects cove
   assert.equal(p.blind,0)
 })
 
+test('a close frontal burst holds full white for two seconds, then interferes for four more',()=>{
+  const m=round(),p=m.players[0]
+  Object.assign(p,{x:8.4,z:5,y:0,yaw:0,pitch:0})
+  launch(m,p,'flash')
+  Object.assign(m.projectiles[0],{z:2,y:1.58,dx:0,dy:0,dz:0,age:FLIGHT_SECONDS.flash-STEP})
+  m.tick()
+  assert.equal(p.blind,6)
+  for(let frame=0;frame<=360;frame++){
+    const vision=flashVision(p)
+    if(frame<=120){
+      assert.equal(vision.opacity,1)
+      assert.equal(vision.daze,0)
+    }else if(frame<360){
+      assert.ok(vision.opacity<1&&vision.daze>0)
+    }else assert.deepEqual(vision,{time:0,opacity:0,daze:0})
+    if(frame===120)assert.ok(Math.abs(p.blind-4)<1e-8)
+    m.tick()
+  }
+})
+
 test('flash transitions to daze on the same clock, recovers smoothly and respects reduced motion',()=>{
   const p={hp:100,blind:FLASH_SECONDS}
   const initial=flashVision(p)
   assert.equal(initial.opacity,1)
   assert.equal(initial.daze,0)
-  assert.equal(FLASH_SECONDS,2.4)
-  assert.equal(FULL_WHITE_SECONDS,.70)
-  assert.equal(flashVision({hp:100,blind:FLASH_SECONDS-.70}).opacity,1)
-  assert.ok(flashVision({hp:100,blind:FLASH_SECONDS-.71}).opacity<1)
-  assert.ok(flashVision({hp:100,blind:1.5}).opacity<.95)
+  assert.equal(FLASH_SECONDS,6)
+  assert.equal(FULL_WHITE_SECONDS,2)
+  assert.equal(DAZE_SECONDS,4)
+  assert.equal(flashVision({hp:100,blind:4}).opacity,1)
+  assert.ok(flashVision({hp:100,blind:3.99}).opacity<1)
+  assert.ok(flashVision({hp:100,blind:3.5}).opacity<.7)
   let previous=initial
-  for(let i=1;i<=240;i++){
-    p.blind=(240-i)/100
+  for(let i=1;i<=FLASH_SECONDS*100;i++){
+    p.blind=(FLASH_SECONDS*100-i)/100
     const frame=flashVision(p)
     assert.equal(frame.time,p.blind)
     assert.ok(frame.opacity<=previous.opacity&&frame.opacity>=0)
     assert.ok(frame.daze>=0&&frame.daze<=1&&Math.abs(previous.daze-frame.daze)<.04)
-    if(p.blind<=.83)assert.ok(frame.daze<=previous.daze)
-    if(p.blind===.86)assert.ok(frame.daze===1&&frame.opacity<.35)
+    if(p.blind<=3)assert.ok(frame.daze<=previous.daze)
+    if(p.blind===3)assert.ok(frame.daze===1&&frame.opacity<.3)
+    if(p.blind===2)assert.ok(frame.daze>.8&&frame.opacity<.2)
     assert.equal(flashVision(p,true).daze,0)
     previous=frame
   }

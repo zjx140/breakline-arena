@@ -1,7 +1,7 @@
 import {current,focusScale,kinds,modsOf,EMPTY_SLOT} from './gear.js'
 
-// All sizes refer to CSS pixels at the centre of the game viewport. The
-// centre stays put; only the outside marks respond to the simulation.
+// Sizes are CSS pixels around the current aim point. The outer marks
+// react to recoil independently of the entire sight drifting under flash.
 const styles={
   rifle:  {gap:5, width:2, name:'分段十字'},
   smg:    {gap:7, width:2, name:'四角框'},
@@ -81,19 +81,28 @@ export function reticleGallery(color){
 }
 
 export class Reticle {
-  constructor(target){
+  constructor(target,zoom){
     this.target=target
+    this.zoom=zoom
     target.style.setProperty('--hit-color',feedbackColors.hit)
     target.style.setProperty('--kill-color',feedbackColors.kill)
     this.reset()
   }
   reset(){
+    this.position()
     this.life=null
     this.weapon=null
     this.queued=null
     this.remaining=0
     this.target.hidden=true
     this.target.dataset.state='idle'
+  }
+  position(vision){
+    const offset=vision?.time?tenth(vision.aimX)+'px '+tenth(vision.aimY)+'px':''
+    if(this.offset===offset)return
+    this.offset=offset
+    this.target.style.translate=offset
+    this.zoom.style.setProperty('--sway',offset)
   }
   bind(p,w){
     if(this.life===p.life&&this.weapon===w.id)return
@@ -109,13 +118,14 @@ export class Reticle {
     // A later pellet or another target in the same frame cannot demote a kill.
     if(this.queued!=='kill')this.queued=kill?'kill':'hit'
   }
-  update(p,dt,scoped){
+  update(p,dt,scoped,vision){
     if(p.hp<=0||p.slot===EMPTY_SLOT){
       if(!this.target.hidden||this.life!==null)this.reset()
       return
     }
     const w=current(p), el=this.target
     this.bind(p,w)
+    this.position(vision)
     if(el.hidden)el.hidden=false
     const scope=String(!!scoped)
     if(el.dataset.kind!==w.kind||el.dataset.scoped!==scope){

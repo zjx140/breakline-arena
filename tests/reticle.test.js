@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Match,STEP,inputFor} from '../src/match.js'
-import {weapons} from '../src/gear.js'
+import {PerspectiveCamera,Vector3} from 'three'
+import {weapons,current} from '../src/gear.js'
+import {flashFrame} from '../src/utility-view.js'
+import {flashAim,flashSway} from '../src/utility.js'
 import {reticleGap,reticlePath} from '../src/reticle.js'
 
 function setup(w,mods=[]){
@@ -18,6 +21,52 @@ function setup(w,mods=[]){
 }
 
 const guns=Object.values(weapons).filter(w=>w.mode)
+test('the moving sight follows the actual shot through zoom, recoil, steep views and screen roll',()=>{
+  const match=new Match(),p=match.join({})
+  match.players=[p]
+  Object.assign(p,{x:8.4,y:0,z:5,yaw:.64})
+  for(const [width,height,fov] of [[1280,720,70],[1024,600,70/3.4],[390,844,84]]){
+    const camera=new PerspectiveCamera(fov,width/height,.12,210)
+    for(const pitch of [-1.48,-.31,0,.72,1.48])for(const blind of [2.8,2.4,1,.1,0]){
+      Object.assign(p,{pitch,blind,recoilX:.008,recoilY:.015})
+      camera.rotation.set(pitch+p.recoilY,p.yaw+p.recoilX,0,'YXZ')
+      camera.position.set(p.x,p.y+1.58,p.z)
+      camera.updateMatrixWorld()
+      // Exclude random spread only, keeping the production ray and its hit record.
+      match.shoot(p,{...current(p),spread:0})
+      const end=match.events.at(-1).end
+      const actual=new Vector3(...end).project(camera)
+      for(const reduced of [false,true]){
+        const {aimX=0,aimY=0,cos=1,sin=0}=flashFrame(p,reduced,camera,height)
+        // Apply the same screen-to-texture lookup as the fragment shader.
+        assert.ok(Math.abs(aimX*cos+aimY*sin-actual.x*width/2)<.001)
+        assert.ok(Math.abs(aimX*sin-aimY*cos-actual.y*height/2)<.001)
+      }
+      assert.equal(p.yaw,.64)
+      assert.equal(p.pitch,pitch)
+    }
+  }
+  p.blind=3;p.hp=0
+  assert.deepEqual(flashAim(p),{yaw:p.yaw,pitch:p.pitch})
+})
+
+test('flash sway changes which target is hit and leaves no drift when it ends',()=>{
+  const match=new Match(),p=match.join({}),q=match.join({})
+  match.players=[p,q]
+  Object.assign(p,{x:8.4,y:0,z:5,yaw:0,pitch:0})
+  function fire(blind,x){
+    Object.assign(p,{blind,recoilX:0,recoilY:0})
+    Object.assign(q,{x,y:0,z:-6,hp:100,armor:50,shield:0})
+    match.shoot(p,{...current(p),spread:0})
+    return q.hp
+  }
+  const hit=fire(0,p.x)
+  assert.ok(hit<100)
+  assert.equal(fire(2.8,p.x),100)
+  assert.equal(fire(2.8,p.x+11*flashSway(2.8).right),hit)
+  assert.equal(fire(0,p.x),hit)
+})
+
 test('all 34 reticles expand on confirmed fire and return to their exact resting geometry',()=>{
   assert.equal(guns.length,34)
   for(const w of guns){

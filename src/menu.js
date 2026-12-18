@@ -1,6 +1,7 @@
 import {settings as s, $, esc, clock, toast, save, fx, enableAudio, setupMusic, syncMusic, resultCue} from './settings.js'
 import {resultSummary,roundRecord,results} from './results.js'
 import {MAX_ROUNDS,ROUND_SECONDS,INTERMISSION,outcomeFor,tally} from './rounds.js'
+import {FULL_WHITE_SECONDS,DAZE_SECONDS} from './utility.js'
 import {resetStreaks} from './streak.js'
 import {TEAM_POINTS,armorTypes,armorFor,absorbedDamage,LOW_HP,DEFAULT_BONUS,BONUS_LIMITS,STREAK_START,STREAK_CAP,streakBonus} from './rules.js'
 import {trackName} from './bgm.js'
@@ -11,6 +12,9 @@ import {damageLabel,coreControls,damageTable} from './damage-ui.js'
 import {reticleGallery} from './reticle.js'
 import {getMap,maps} from './maps.js'
 import {chart} from './chart.js'
+import {budgetGear,quote,MIN_KIT,teamIncome} from './economy.js'
+import {gold,priceLabel,priceBar,walletPage,totalMoney,moneyReport} from './economy-ui.js'
+import {walletPending,refreshWallets,reconcileRoomWallet} from './wallet.js'
 import harborArt from '../assets/maps/harbor.webp'
 import canyonArt from '../assets/maps/canyon.webp'
 import glacierArt from '../assets/maps/glacier.webp'
@@ -20,13 +24,16 @@ import neonArt from '../assets/maps/neon.webp'
 const art={harbor:harborArt,canyon:canyonArt,glacier:glacierArt,garden:gardenArt,neon:neonArt}
 
 const tiers=['简单','普通','困难']
-export const lobby={mode:0,room:'2026',dialog:'',pending:false}
+const lastLan=s.matchMode===1||(s.matchMode==null&&s.history?.[0]?.mode?.endsWith('局域网'))
+export const lobby={mode:Number(location.protocol!=='file:'&&!!lastLan),
+  room:/^[A-Z0-9]{4,8}$/.test(s.lastRoom)?s.lastRoom:'2026',dialog:'',pending:false}
 const btn=(id,text,css='')=>`<button class="${css}" data-action="${id}">${text}</button>`
 const group=(arr,value,key)=>`<div class="row">${arr.map((a,i)=>btn(key+i,a,i===value?'selected':'')).join('')}</div>`
 const tip=text=>`<p style="margin:12px 0">${text}</p>`
 export const colors=['#87ffff','#8bff45','#ffffff','#ff5b9a']
-let callbacks={}, draft, game, menuTab, gear
+let callbacks={}, draft, game, menuTab, gear,offer
 export function closeDialog(){
+  offer=null
   if(lobby.dialog==='end'){
     resultCue()
     delete $('overlay').dataset.outcome
@@ -36,6 +43,7 @@ export function closeDialog(){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page==='home'))
 }
 export function modal(id,title,body,actions,wide=false,closable=true){
+  offer=null
   const panel=$('title').closest('article')
   const scroll=lobby.dialog===id?panel.scrollTop:0
   lobby.dialog=id
@@ -61,9 +69,24 @@ export function syncLobby(){
   $('mode').firstElementChild.innerHTML=icon(lobby.mode?'lan':'bot')
   $('gearSummary').textContent=weapons[s.primary].name+'  /  '+weapons[s.secondary].name
   $('armorSummary').textContent=armorFor(s.armorTier).name
+  const {balance,entries}=game.shopContext(false),cost=quote(s).total
+  $('coins').textContent=gold(balance)
+  const ledger=lobby.mode?'局域网金币':'人机金币'
+  $('wallet').querySelector('span').textContent=ledger
+  $('wallet').title=ledger+' · 查看收支'
+  $('wallet').setAttribute('aria-label','金币账户，'+ledger+'，余额 '+balance)
+  $('wallet').classList.toggle('unsaved',walletPending(lobby.mode))
+  $('wallet').classList.toggle('gift',entries.length===1&&entries[0].kind==='welcome')
+  $('entryCost').innerHTML='<small>'+(cost>balance?'余额不足':'整场配装')+'</small><b>'+gold(cost)+'</b>'
   $('nickname').textContent=s.name
   $('sound').innerHTML=icon(s.muted||!s.volume?'mute':'volume')
   $('target').style.setProperty('--idle-color',colors[s.color]||colors[0])
+}
+export async function checkRoomWallet(){
+  if(!lobby.mode||$('lobby').hidden)return
+  if(!await reconcileRoomWallet()||!lobby.mode||$('lobby').hidden)return
+  syncLobby()
+  if(lobby.dialog==='wallet')showWallet()
 }
 function mapPicker(id,done,close){
   let selected=getMap(id)
@@ -146,7 +169,7 @@ function selectMode(){
       '<h3 class="count-label">战局数<small id="roundRule" aria-live="polite"></small></h3>'+
       '<div id="roundChoices" role="group" aria-label="战局数">'+counts+'</div>'+
       bonusEditor(draft.bonusRule)+
-      tip('每局 '+ROUND_SECONDS/60+' 分钟，每队 '+TEAM_POINTS+' 战力。阵亡后 3 秒复活。对方战力归零或时间结束时我方战力较高，本局获胜。胜局数相同则整场平局。')+
+      tip('初始配装整场只扣一次，战力收入每局结算。每局 '+ROUND_SECONDS/60+' 分钟，每队 '+TEAM_POINTS+' 战力。阵亡后 3 秒复活。对方战力归零或时间结束时我方战力较高，本局获胜。胜局数相同则整场平局。')+
       btn('confirm','确认模式','primary'),actions)
     chooseCount(draft.roundCount)
     if(lan)$('room').oninput=e=>draft.room=e.target.value.toUpperCase().trim()
@@ -174,9 +197,10 @@ function selectMode(){
     if(draft.mode&&!/^[A-Z0-9]{4,8}$/.test(draft.room))return toast('请填写 4 至 8 位字母或数字')
     if(!draft.mode&&!/^[A-Z0-9]{4,8}$/.test(draft.room))draft.room=lobby.room
     lobby.mode=draft.mode;lobby.room=draft.room;s.difficulty=draft.difficulty;s.mapId=draft.mapId
+    s.matchMode=lobby.mode;s.lastRoom=lobby.room
     s.bonusRule=draft.bonusRule
     s.roundCount=draft.roundCount
-    save();syncLobby();closeDialog()
+    save();syncLobby();closeDialog();checkRoomWallet()
   }
   draw()
 }
@@ -217,11 +241,14 @@ function help(returnTo=closeDialog){
   const keys=[['W A S D','移动'],['鼠标','转动视角'],['左键','射击'],['右键按住','瞄准'],['1 / 2 / 3 / 4','切换装备'],['R','换弹'],['Space','跳跃'],['Shift','慢走'],['B','更改配装'],['Tab 按住','实时战绩'],['Esc / P','对局菜单'],['V','自动 / 单发']]
   keys.push(['5 / 6','烟雾弹 / 闪光弹'],['F','补充弹药'],['E','拾取物品'],['G','丢弃当前装备'],['滚轮','循环切换'])
   modal('help','操作指南',`<div class="keys">${keys.map(([k,v])=>'<div class="entry"><kbd>'+k+'</kbd>'+v+'</div>').join('')}</div>`+
+    tip('每场开始时只收一次配装费。换局、复活和换回本场已购物品免费。阵亡时按 B 或点「换装 8 折」，只对新购物品打折。敌方每减少 1 点战力，我方每人各得 1 金币。点大厅金币余额可查看收支。')+
     tip('在「对战模式」选 1–'+MAX_ROUNDS+' 局。多局对战每局间隔 '+INTERMISSION+' 秒，打满后比较胜局数，胜局相同则平局。个人战绩按整场累计。')+
-    tip('每局随机投放 3 枚烟雾弹和 3 枚闪光弹，双方共享，不刷新。小地图下方显示场上可捡数量。每种限带 1 枚，按 E 拾取，左键投掷。触屏点「切换」和「投掷」。未用的道具在阵亡或离开时落地。')+
+    tip('每局随机投放 3 枚烟雾弹和 3 枚闪光弹，双方共享，不刷新。小地图下方显示场上可捡数量。每种限带 1 枚，按 E 拾取。未用的道具在阵亡或离开时落地。')+
+    tip('手持烟雾弹或闪光弹时，左键远投、右键近抛、双键中投。按住并移动鼠标调整方向，圆点标出预计反弹位置，圆环标出预计爆点。松开任一键投出，切换装备可取消。触屏可按住「投掷」或「近抛」拖动瞄准，也可同时按住两键。')+
     tip('两种道具碰墙或落地都会反弹，触点会短暂亮起。撞击声跟随表面材质和碰撞力度变化。闪光弹投出约 1.05 秒后生效，烟雾弹约 1.43 秒后展开。')+
+    tip('脉冲弹在爆炸时判定伤害。光球飞行期间可以躲开。爆点 5 米内的敌人会受伤，实体掩体和重生保护可挡住伤害，护甲能吸收一部分。')+
     tip('子弹碰到地面、墙壁、斜坡或天花板时，撞点旁会闪过一小截金色光迹。只有直接命中才会造成伤害。')+
-    tip('青色圆点为烟雾弹，烟幕持续 8 秒。黄色星形为闪光弹，完全白屏最长 0.7 秒，随后短暂眩晕，整个过程最长 2.4 秒。耳鸣逐渐淡出，其他音效随之恢复。开启系统的「减少动态效果」可关闭晃动和重影。两种道具都影响自己、队友、对手和 AI，不扣生命或护甲。')+
+    tip('青色圆点为烟雾弹，烟幕持续 8 秒。黄色星形为闪光弹。近距离正面受闪时，全白 '+FULL_WHITE_SECONDS+' 秒，随后眩晕 '+DAZE_SECONDS+' 秒。准星随瞄准方向漂移并逐渐回正，耳鸣淡出，其他音效恢复。开启系统的「减少动态效果」可关闭晃动和重影。两种道具都影响自己、队友、对手和 AI，不扣生命或护甲。')+
     tip('绿色补给站位置固定，靠近按 F 补满主副武器弹药，冷却 10 秒。紫色菱形是随机武器，粉色六边形是随机配件，按 E 拾取，取走 20 秒后换位置刷新。配件装在当前主武器或副武器上，同款不重复消耗。')+
     tip('按 G 丢弃当前装备。替换武器时，同栏旧武器会连同弹药与配件落地，显示为金色圆点。触屏点对应按钮。复活时恢复保存的配装。')+
     tip('◆ 标记队友，▼ 标记对手，◇ 表示重生保护。开火会提前结束保护。更换配装后，下次复活时生效。')+
@@ -231,17 +258,73 @@ function help(returnTo=closeDialog){
     tip('单发需逐次点击，自动可长按。按 V 或点触屏开火模式标签，可将自动武器切为单发。滚轮切换装备。')+
     tip('触屏可用左侧摇杆移动，滑动右侧转动视角。建议横屏游玩。')+btn('close','知道了','primary'),{close:returnTo},true)
 }
+export function lowFunds(cost,balance,startCheap){
+  modal('funds','配装预算不足',
+    tip('当前配装整场需要 '+gold(cost)+' 金币，余额 '+gold(balance)+'，还差 '+gold(cost-balance)+'。')+
+    tip('经济配装包含 '+weapons[budgetGear.primary].name+'、'+weapons[budgetGear.secondary].name+' 和超轻甲。只用于这场对战，保留大厅的配装偏好。')+
+    btn('budget','使用经济配装开局 · '+gold(MIN_KIT),'primary')+btn('change','改选装备','plain'),
+    {budget:startCheap,change:()=>armory(false)})
+}
+function openWallet(){
+  refreshWallets()
+  syncLobby()
+  showWallet()
+  checkRoomWallet()
+}
+function showWallet(){
+  const ctx=game.shopContext(false)
+  modal('wallet','金币账户',walletPage(ctx,lobby.mode,walletPending(lobby.mode))+btn('armory','前往武器库','primary'),{armory:()=>armory(false)})
+}
+function currentGear(inMatch){
+  const selected=(inMatch&&game.shopContext().selected)||validateGear(s)
+  const mods=cleanMods(s.mods)
+  for(const id of [selected.primary,selected.secondary])mods[id]=selected.mods?.[id]??[]
+  return {...validateGear(selected),mods:cleanMods(mods)}
+}
+function scope(ctx){
+  return [ctx.discount,ctx.between,ctx.balance,...ctx.owned].join('/')
+}
+function trackOffer(ctx,draw){
+  if(!ctx.inMatch)return
+  game.holdShop(true)
+  offer={stamp:scope(ctx),draw}
+  refreshOffer()
+}
+export function refreshOffer(){
+  if(!offer)return
+  const ctx=game.shopContext()
+  if(scope(ctx)!==offer.stamp){
+    offer.draw()
+    return
+  }
+  const timer=$('shopTimer')
+  const remaining=ctx.seconds?' · '+ctx.seconds+' 秒':''
+  if(timer&&timer.textContent!==remaining)timer.textContent=remaining
+}
+function confirmGear(inMatch,next){
+  const ctx=game.shopContext(inMatch)
+  const {total}=quote(next,ctx.owned,ctx.discount)
+  if(total>ctx.balance)return toast('金币不足，还差 '+gold(total))
+  const apply=({error}={})=>{
+    if(error){toast(error);offer?.draw();return}
+    Object.assign(s,next)
+    save();syncLobby()
+    if(inMatch){
+      game.resume()
+      toast((ctx.between?'下局开局':'下次复活')+(total?'扣除 '+gold(total)+' 金币':'免费沿用已购装备'))
+    }else{closeDialog();toast('配装已保存 · 开场一次扣除 '+gold(total)+' 金币')}
+  }
+  if(inMatch)game.equip(next,total,apply)
+  else apply()
+}
 function selectArmor(inMatch=false,editDraft=null){
-  const source=editDraft?gear:s
+  const source=editDraft?gear:currentGear(inMatch)
   let selected=armorFor(source.armorTier)
   const actions={
     close:editDraft||(inMatch?pauseMenu:closeDialog),
     equipArmor(){
-      source.armorTier=selected.tier
-      if(editDraft){editDraft();return}
-      save();syncLobby()
-      if(inMatch){game.equip(s);game.resume();toast('下次复活将装备'+selected.name)}
-      else {closeDialog();toast('已装备'+selected.name)}
+      if(editDraft){source.armorTier=selected.tier;editDraft();return}
+      confirmGear(inMatch,{...source,armorTier:selected.tier})
     }
   }
   const meter=(title,n,limit,suffix='')=>`<span class="suit-stat">${title}<b>${n}${suffix}</b><i style="--amount:${n/limit*100}%"></i></span>`
@@ -251,27 +334,37 @@ function selectArmor(inMatch=false,editDraft=null){
     return `<button class="suit-card" data-action="tier${a.tier}">
       <span class="suit-art"><small>0${a.tier}</small>${image?'<img alt="" src="'+image+'">':icon('shield')}<i>${icon('check')}</i></span>
       <strong>${a.name}</strong>
+      <span class="armor-price"></span>
       ${meter('护甲值',a.capacity,armorTypes.at(-1).capacity)}
       ${meter('吸收率',a.absorb,100,'%')}
       ${meter('移速',a.speed,armorTypes[0].speed,'%')}
     </button>`
   }).join('')
   function paint(){
-    document.querySelectorAll('.suit-card').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action==='tier'+selected.tier)))
+    const ctx=game.shopContext(inMatch)
+    const next={...source,armorTier:selected.tier}
+    document.querySelectorAll('.suit-card').forEach((b,i)=>{
+      b.setAttribute('aria-pressed',String(b.dataset.action==='tier'+selected.tier))
+      b.querySelector('.armor-price').innerHTML=priceLabel('armor'+armorTypes[i].tier,ctx)
+    })
+    $('armorBill').innerHTML=priceBar(next,ctx)
     const absorbed=absorbedDamage(40,selected.capacity,selected.tier)
     $('suitExample').innerHTML=`<b>${selected.name}</b><span>满甲承受 40 点伤害</span><strong>护甲 −${absorbed}</strong><strong>生命 −${40-absorbed}</strong>`
-    $('suitSave').textContent=editDraft?'应用到配装':inMatch?'确认更换 · 下次复活生效':'装备'+selected.name
+    $('suitSave').textContent=editDraft?'应用到配装':ctx.between?'确认更换 · 下局生效':inMatch?'确认更换 · 下次复活生效':'装备'+selected.name
+    $('suitSave').disabled=!editDraft&&quote(next,ctx.owned,ctx.discount).total>ctx.balance
+    if($('suitSave').disabled)$('suitSave').textContent='余额不足 · 请调整配装'
+    trackOffer(ctx,paint)
   }
   modal('armor','选择护甲',
-    '<p>防御越高，移动和攀爬越慢。移速以标准甲为 100%，护甲耗尽后仍保留速度差异。</p>'+
+    '<div class="shop-scroll"><p>防御越高，移动和攀爬越慢。移速以标准甲为 100%，护甲耗尽后仍保留速度差异。</p>'+
     '<div class="suit-grid" role="group" aria-label="护甲类型">'+cards+'</div>'+
-    '<div id="suitExample" aria-live="polite"></div><button class="primary" id="suitSave" data-action="equipArmor"></button>',
+    '<div id="suitExample" aria-live="polite"></div></div><div class="checkout"><div id="armorBill"></div><button class="primary" id="suitSave" data-action="equipArmor"></button></div>',
     actions,true)
   paint()
 }
 export function armory(inMatch=false){
   // Edit a private draft for the entire collection. Only equipped kits enter a match.
-  gear={...validateGear(s),mods:cleanMods(s.mods)}
+  gear=currentGear(inMatch)
   menuTab=weapons[gear.primary].kind
   const a={
     close:inMatch?game.resume:closeDialog,
@@ -281,15 +374,20 @@ export function armory(inMatch=false){
     },
     primary(){menuTab=weapons[gear.primary].kind;draw()},
     secondary(){menuTab='pistol';draw()},
-    equip(){
-      Object.assign(s,gear);save();syncLobby()
-      if(inMatch){game.equip(gear);game.resume();toast('已保存，将在下次复活时装备')}
-      else{closeDialog();toast('配装已保存')}
-    }
+    economy(){
+      gear={...budgetGear,mods:cleanMods(gear.mods)}
+      for(const key of ['primary','secondary'])delete gear.mods[gear[key]]
+      menuTab=weapons[gear.primary].kind;draw()
+    },
+    restore(){gear=currentGear(inMatch);menuTab=weapons[gear.primary].kind;draw()},
+    equip(){confirmGear(inMatch,gear)}
   }
   function draw(){
+    const ctx=game.shopContext(inMatch),bill=quote(gear,ctx.owned,ctx.discount)
+    const price=id=>priceLabel(id,ctx)
     const small=menuTab==='pistol'
     const previous=document.querySelector('.collection .options')
+    const shopScroll=previous?.closest('.shop-scroll')?.scrollTop??0
     const scroll=previous?.dataset.kind===menuTab?previous.scrollTop:0
     const slot=small?'secondary':'primary'
     const selected=weapons[gear[slot]]
@@ -309,7 +407,7 @@ export function armory(inMatch=false){
       const on=kit.includes(id)
       a[id]=()=>change(on?kit.filter(k=>k!==id):[...kit,id])
       return `<button class="mod ${id}" data-action="${id}" aria-pressed="${on}">
-        ${icon(id)}<span>${m.name}<small>${m.description}</small></span><i>${on?icon('check'):'+'}</i></button>`
+        ${icon(id)}<span>${m.name}<small>${m.description}</small></span>${price(id)}<i>${on?icon('check'):'+'}</i></button>`
     }).join('')
     const meter=Math.round(selected.lift*recoilScale(kit)*2200)
     const inspector=`<aside class="workbench">
@@ -319,7 +417,7 @@ export function armory(inMatch=false){
         <div class="recoil-meter">后坐力<div><b style="width:${meter}%"></b></div>${meter}</div>
         <div class="reload-duration">换弹 <strong>${selected.load.toFixed(1)} 秒</strong></div>
       </div>
-      ${coreControls(selected,kit,a,change)}
+      ${coreControls(selected,kit,a,change,price)}
       <div class="bench-caption">辅助配件 <small>${kit.filter(id=>Object.hasOwn(modules,id)).length} / 3</small>${btn('listen',icon('volume')+(quiet?'试听消音':'试听枪声'))}</div>
       <div class="mod-grid">${controls}</div>
     </aside>`
@@ -332,18 +430,21 @@ export function armory(inMatch=false){
       a['id'+w.id]=()=>{gear[slot]=w.id;draw()}
       const activeKit=modsOf(gear,w)
       const image=preview(w.kind,w.id,activeKit)
-      return btn('id'+w.id,`<span>${w.name}</span>${image?'<img alt="" src="'+image+'">':''}${active?icon('check'):''}<small>${modeName(w.mode)}　${w.clip} / ${w.reserve}　${damageLabel(w,activeKit)}</small>`,'choice'+(active?' selected':''))
+      return btn('id'+w.id,`<span>${w.name}${price(w.id)}</span>${image?'<img alt="" src="'+image+'">':''}${active?icon('check'):''}<small>${modeName(w.mode)}　${w.clip} / ${w.reserve}　${damageLabel(w,activeKit)}</small>`,'choice'+(active?' selected':''))
     }).join('')
     const slotLabel=(title,w)=>`<small>${title}${damageLabel(w,modsOf(gear,w))}</small>${w.name}`
-    modal('armory','武器库','<div class="loadout">'+
+    modal('armory','武器库','<div class="shop-scroll"><div class="loadout">'+
       btn('primary',slotLabel('1　主武器',weapons[gear.primary]),!small?'selected':'')+
       btn('secondary',slotLabel('2　副武器',weapons[gear.secondary]),small?'selected':'')+
       '<div>'+slotLabel('3　近战',weapons.blade)+'</div><div>'+slotLabel('4　投掷物',weapons.orb)+'</div></div>'+
-      '<div class="armory-main"><div class="collection"><div class="tabs">'+categories+'</div><div class="options" data-kind="'+menuTab+'">'+choices+'</div></div>'+inspector+'</div>'+
-      '<div class="armory-actions">'+btn('compare','伤害总览','plain')+
+      '<div class="armory-main"><div class="collection"><div class="tabs">'+categories+'</div><div class="options" data-kind="'+menuTab+'">'+choices+'</div></div>'+inspector+'</div></div>'+
+      '<div class="checkout">'+priceBar(gear,ctx,true)+'<div class="armory-actions">'+btn('compare','伤害总览','plain')+
       btn('armor',icon('shield')+armorFor(gear.armorTier).name+icon('right'),'plain suit-edit')+
-      btn('equip',inMatch?'保存配装 · 下次复活生效':'保存配装','primary')+'</div>',a,true)
+      btn('equip',bill.total>ctx.balance?'金币不足':inMatch?(ctx.between?'下局使用':bill.total?'确认换装':'免费换装'):'保存配装','primary')+'</div></div>',a,true)
+    document.querySelector('[data-action=equip]').disabled=bill.total>ctx.balance
     document.querySelector('.collection .options').scrollTop=scroll
+    document.querySelector('.shop-scroll').scrollTop=shopScroll
+    trackOffer(ctx,draw)
   }
   draw()
 }
@@ -353,15 +454,19 @@ function career(){
   const summary=g=>g.roundCount>1?
     esc(g.wins)+' 胜 '+esc(g.losses)+' 负 '+esc(g.draws)+' 平':
     (g.damage==null?'旧版':'战力')+' '+esc(g.score)
+  const earnings=g=>g.money?'<small class="career-gold">收入 +'+gold(g.money.earned)+' · 支出 −'+gold(g.money.spent)+
+    (g.money.aid?' · 救济 +'+gold(g.money.aid):'')+'</small>':''
   const stats=[['完成对局',logs.length],['获胜',logs.filter(g=>g.result==='胜利').length],['击败',sum('kills')],['K / D',(sum('kills')/Math.max(1,sum('deaths'))).toFixed(2)]]
   modal('career','生涯战绩','<div class="stats">'+stats.map(([k,v])=>`<div class="stat"><small>${k}</small><b>${v}</b></div>`).join('')+'</div><h3>近期对局 · 本设备最近 50 场</h3>'+
-    (logs.length?'<div class="list">'+logs.map(g=>`<div class="entry match-record"><b class="${g.result==='胜利'?'blue':g.result==='战败'?'red':''}">${esc(g.result)}</b><b>${summary(g)}</b><span>${esc(g.mode)}</span><span>${g.damage==null?'':esc(g.damage)+' 伤害 · '}${g.kills} 击败 / ${g.deaths} 阵亡${g.bestStreak==null?'':'<br>最高连杀 '+esc(g.bestStreak)+' · 额外扣分 '+esc(g.bonusPoints)}</span><span>${esc(g.date)}</span></div>`).join('')+'</div>':tip('完成一场对战后，这里会显示比分和个人表现。')),{},true)
+    (logs.length?'<div class="list">'+logs.map(g=>`<div class="entry match-record"><b class="${g.result==='胜利'?'blue':g.result==='战败'?'red':''}">${esc(g.result)}</b><b>${summary(g)}</b><span>${esc(g.mode)}</span><span>${g.damage==null?'':esc(g.damage)+' 伤害 · '}${esc(g.kills)} 击败 / ${esc(g.deaths)} 阵亡${g.bestStreak==null?'':'<br>最高连杀 '+esc(g.bestStreak)+' · 额外扣分 '+esc(g.bonusPoints)}${earnings(g)}</span><span>${esc(g.date)}</span></div>`).join('')+'</div>':tip('完成一场对战后，这里会显示比分和个人表现。')),{},true)
 }
 export function board(state,me,final=false){
   const stats=state.roundCount>1?tally(state.rounds):null
+  const payout=teamIncome(state.score)
   return state.score.map((score,t)=>{
     const rows=state.players.filter(p=>p.team===t).sort((a,b)=>b.damage-a.damage||b.kills-a.kills||a.deaths-b.deaths)
-    const status=final?(t===me.team?'我方':'对方'):(stats?stats.wins[t]+' 胜 · ':'')+'剩余战力 '+score
+    const status=final?(t===me.team?'我方':'对方')+(stats?'':' · 每人 +'+gold(payout[t])):
+      (stats?stats.wins[t]+' 胜 · ':'')+'剩余战力 '+score+'<small class="team-gold">本局每人 +'+gold(payout[t])+'</small>'
     return `<div><div class="team ${t?'red':'blue'}">${t?'赤焰队':'蓝锋队'}<strong>${status}</strong></div>
       <table><thead><tr><th>队员</th><th>伤害</th><th>击败</th><th>阵亡</th><th>K / D</th><th>连杀加成</th></tr></thead>
       <tbody>${rows.map(p=>`<tr class="${p===me?'self':''}"><td>${esc(p.name)}<small>${p.bot?'AI':p===me?'我':''}</small>${p.streak>=STREAK_START?'<b class="hot-player">'+p.streak+' 连杀</b>':''}</td><td>${p.damage}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${(p.kills/Math.max(1,p.deaths)).toFixed(1)}</td><td class="bonus-total">${p.bonusPoints||'—'}</td></tr>`).join('')}</tbody></table></div>`
@@ -377,17 +482,20 @@ export function finish(state,me){
   const level=getMap(state.mapId)
   const totals=stats?{roundCount:state.roundCount,wins:own,losses:other,draws:stats.draws}:
     {roundCount:1,wins:Number(outcome==='win'),losses:Number(outcome==='loss'),draws:Number(outcome==='draw')}
-  s.history.unshift({result,score:own+' : '+other,...totals,mode:level.name+' · '+(lobby.mode?'局域网':tiers[s.difficulty]),damage:me.damage,kills:me.kills,deaths:me.deaths,bestStreak:me.bestStreak,bonusPoints:me.bonusPoints,date:new Date().toLocaleDateString()})
+  const money=totalMoney(game.shopContext())
+  s.history.unshift({result,score:own+' : '+other,...totals,money,mode:level.name+' · '+(lobby.mode?'局域网':tiers[s.difficulty]),damage:me.damage,kills:me.kills,deaths:me.deaths,bestStreak:me.bestStreak,bonusPoints:me.bonusPoints,date:new Date().toLocaleDateString()})
   s.history.length=Math.min(50,s.history.length);save()
   modal('end','对战'+result,resultSummary(state,me,outcome,result,level.name,art[level.id],clock(stats?.elapsed??ROUND_SECONDS-state.time),stats)+
-    '<div class="result-details">'+roundRecord(state,me,stats,clock)+'<div class="boards">'+board(state,me,true)+'</div></div>'+
+    '<div class="result-details">'+moneyReport(money,walletPending(lobby.mode),lobby.mode)+roundRecord(state,me,stats,clock)+'<div class="boards">'+board(state,me,true)+'</div></div>'+
     '<div class="row result-actions">'+btn('home','返回大厅')+btn('again',(stats?'再来一场':'再来一局')+icon('right'),'primary')+'</div>',
     {home:game.leave,again(){game.leave();game.start(state)}},true,false)
   $('overlay').dataset.outcome=outcome
   resultCue(outcome)
 }
 export function pauseMenu(){
+  const ctx=game.shopContext()
   modal('pause',lobby.mode?'对局菜单':'对局已暂停',
+    '<div class="pause-wallet">金币余额 <span class="cash"><i class="coin"></i>'+gold(ctx.balance)+'</span></div>'+
     (lobby.mode?tip('房间 #'+lobby.room+'　·　联机对局仍在进行'):'')+
     '<div class="stack">'+btn('resume','继续对战','primary')+btn('armory','更改配装','plain')+btn('armor','更换护甲','plain')+
     btn('settings','游戏设置','plain')+btn('help','操作指南','plain')+btn('home','退出对局','plain')+'</div>',
@@ -395,10 +503,11 @@ export function pauseMenu(){
 }
 export function initMenu(actions){
   game=actions
-  drawIcons();syncLobby();setupMusic()
+  drawIcons();syncLobby();setupMusic();checkRoomWallet()
   $('mode').onclick=selectMode
   $('chooseMap').onclick=()=>mapPicker(s.mapId,id=>{s.mapId=id;save();syncLobby();closeDialog()},closeDialog)
   $('profile').onclick=profile
+  $('wallet').onclick=openWallet
   $('settings').onclick=()=>preferences()
   $('sound').onclick=()=>{if(!s.volume){s.volume=55;s.muted=false}else s.muted=!s.muted;save();syncLobby()}
   $('full').onclick=async()=>{

@@ -973,30 +973,39 @@ export function createActor(team = 0) {
     lower.position.y = -0.397
     return {upper,lower,s}
   })
-  const spark = makeSpark(shoulders)
+  // Muzzle light shares the weapon transform, including the wrist angle.
+  const muzzle = group()
+  const spark = makeSpark(muzzle)
+  actor.userData.muzzle = muzzle
+  const direction = new THREE.Quaternion()
+  const angles = new THREE.Euler(0,0,0,'YXZ')
   const dissolve=makeDissolve(actor,hip,shadow,palette)
-  let equipped, equippedMask, equipment, sleeves, wearing=3
+  let equipped, equippedMask, equipment, sleeves, held, wearing=3
   actor.userData.update = ({
-    time:t=0, moving=0, pitch=0, flash=0, kind='rifle', airborne=false, mods, fall=-1, side=1, climbing=0, armorTier=3,itemId,
+    time:t=0, moving=0, pitch=0, aimYaw=0, aim=false, flash=0, reload=0, kind='rifle', airborne=false, mods, fall=-1, side=1, climbing=0, armorTier=3,itemId,
   } = {}) => {
     if (kind!=='empty'&&!Object.hasOwn(styles,kind)) kind='rifle'
     const mask=kind==='empty'?0:moduleMask(kind,mods)
     const tier=armorFor(armorTier).tier
     const compact=kind==='empty'||kind==='blade'||kind==='pistol'||kind==='orb'
+    const gun=kind!=='empty'&&kind!=='blade'&&kind!=='orb'
     const shape=itemShape(kind,itemId)
     if (equipped !== shape || equippedMask !== mask) {
       if (equipment) shoulders.remove(equipment)
+      muzzle.removeFromParent()
+      held=null
       equipment = group(shoulders)
       sleeves=part(equipment,'arms'+team+compact+':'+tier,b=>arms(b,palette,compact,tier))
       sleeves.name='arms'+team+compact
       if(kind!=='empty'){
-        const held = part(equipment,'held-'+shape,b=>blaster(b,shape,false))
+        held = part(equipment,'held-'+shape,b=>blaster(b,shape,false))
         addModules(held,kind,mask)
-        held.position.set(0.081,-0.002,-0.353)
+        held.position.set(gun?.058:.081,-0.002,-0.353)
         if (kind === 'blade') held.rotation.x = -0.25
-        held.rotation.y = 0.092
+        if(!gun)held.rotation.y=.092
         held.scale.setScalar(0.926)
-        spark.position.copy(held.position).add(v([0,0,-styles[kind].length*0.926]).applyEuler(held.rotation))
+        held.add(muzzle)
+        muzzle.position.set(0,0,-styles[kind].length)
       }
       equipped = shape
       equippedMask = mask
@@ -1013,17 +1022,49 @@ export function createActor(team = 0) {
     shadow.position.z=0
     shadow.scale.set(.57,1,.414)
     hip.position.z=hip.rotation.x=0
-    shoulders.position.z=0
+    shoulders.position.set(0,.341,0)
+    equipment.position.z=0
     head.position.z=-.034
     chest.rotation.z=shoulders.rotation.z=head.rotation.z=head.rotation.y=0
     hip.position.y = 0.854 + 0.004*Math.sin(3*t) - 0.056*moving*gait*gait
     chest.rotation.x = clamp(pitch*0.19,-0.144,0.144) - 0.073*moving
     chest.rotation.y = stride*0.115
     head.rotation.x = clamp(pitch,-0.72,0.72)-chest.rotation.x
-    // Keep the raised silhouette in front of the visor at steep camera angles.
-    const upperLimit = kind==='blade' ? 0.35 : 0.73
-    shoulders.rotation.x = (kind==='empty'?-.9:clamp(pitch+flash*0.095,-0.95,upperLimit))-chest.rotation.x
-    shoulders.rotation.y = -chest.rotation.y
+    if(gun&&fall<0){
+      // Cancel torso sway in actor space. Let the wrists take the remaining
+      // pitch at steep angles so the barrel stays clear of the visor.
+      const armPitch=clamp(pitch,-1.05,1.04)
+      const reach=ease(Math.abs(pitch),.62,1.22)
+      shoulders.position.y+=aim?.055:0
+      shoulders.position.z=-.12*reach
+      head.quaternion.copy(chest.quaternion).invert()
+        .multiply(direction.setFromEuler(angles.set(clamp(pitch,-.72,.72),0,0)))
+      shoulders.quaternion.copy(chest.quaternion).invert()
+        .multiply(direction.setFromEuler(angles.set(armPitch,aimYaw,0)))
+      const wrist=pitch-armPitch
+      const pivot=compact?0:.13
+      held.rotation.x=wrist
+      held.position.y=-.002-pivot*Math.sin(wrist)
+      held.position.z=-.353+pivot*(Math.cos(wrist)-1)
+      // Recoil has already moved the sight. Animate only a backward kick.
+      equipment.position.z=.026*flash
+    }else{
+      if(gun){
+        held.rotation.x=0
+        held.position.set(.058,-.002,-.353)
+      }
+      const upperLimit=kind==='blade'?.35:.73
+      shoulders.rotation.x=(kind==='empty'?-.9:clamp(pitch,-.95,upperLimit))-chest.rotation.x
+      shoulders.rotation.y=-chest.rotation.y
+    }
+    if(reload>0&&fall<0){
+      // The shared reload progress drives the arms and weapon together.
+      const rise=Math.sin(Math.PI*reload)
+      shoulders.rotation.x+=.25*rise
+      shoulders.rotation.y-=.32*rise
+      shoulders.rotation.z=.56*rise
+      shoulders.position.z=.08*rise
+    }
     for(const {upper,lower,s} of legs) {
       const tuck = airborne ? 0.74 : 0.3*moving*(1+s*Math.cos(t*11))
       upper.rotation.z=s*.102

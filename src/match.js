@@ -5,14 +5,30 @@ import {travel,ray,cover,clearView} from './terrain.js'
 export {cover,clearView} from './terrain.js'
 import {equipment, gearList, current, validateGear, nameOf, modsOf, modeOf, focusScale, recoilScale, cores, coreOf, damageOf, hasSlot, firstSlot, EMPTY_SLOT} from './gear.js'
 import {Supplies,nearby} from './supplies.js'
-import {launch,launchPulse,advanceEffects,finishPulses,fadeExplosions} from './utility.js'
+import {launch,launchPulse,advanceEffects,advancePulses,fadeExplosions,flashAim,throwModes,PULSE_RADIUS} from './utility.js'
+import {rememberPose,recentAim,recentMotion,maxPoseSpan,readThrowFrame,throwOrigin} from './throw-pose.js'
 import {reflectionPath} from './ricochet.js'
 import {botInput} from './bots.js'
-import {TEAM_POINTS,MAX_HP,armorFor,RESPAWN,resolveDamage,bonusSettings,streakBonus,STREAK_CAP,STREAK_START} from './rules.js'
+import {STEP,TEAM_POINTS,MAX_HP,armorFor,RESPAWN,resolveDamage,bonusSettings,streakBonus,STREAK_CAP,STREAK_START} from './rules.js'
 import {roundCount,ROUND_SECONDS,INTERMISSION} from './rounds.js'
+import {RoundBook,SHOP_SECONDS,teamIncome} from './economy.js'
 
-export const STEP=1/60, DURATION=ROUND_SECONDS
+export {STEP}
+export const DURATION=ROUND_SECONDS
 export const clamp=(v,a,b)=>Math.min(b,Math.max(a,v))
+
+// Count complete simulation ticks, independent of the rendering cadence.
+// A nanosecond of tolerance keeps an exact boundary from slipping a frame
+// due to floating point subtraction. Retain the remainder, including error.
+export class MatchClock{
+  remainder=0
+  advance(seconds){
+    this.remainder+=clamp(seconds,0,1)
+    const ticks=Math.floor((this.remainder+1e-9)/STEP)
+    this.remainder-=ticks*STEP
+    return ticks
+  }
+}
 const names=['极昼','Night Owl','雨燕','Vega','飞鱼','Kite','隼','Black Ice','赤潮','Ash']
 const presets=['m4','mp9','sg','p90','scout','ak','aug','galil','ump','famas']
 const botArmor=[3,2,4,1,5]
@@ -22,24 +38,28 @@ const spawnYaw=p=>p.team?Math.PI:0
 const idle=p=>({x:0,z:0,yaw:p.yaw,pitch:p.pitch,slot:p.slot})
 export function inputFor(p,data={}) {
   const number=(v,lo,hi,fallback=0)=>Number.isFinite(v)?clamp(v,lo,hi):fallback
+  const toss=data.toss
   return {x:number(data.x,-1,1),z:number(data.z,-1,1),yaw:number(data.yaw,-1e6,1e6,p.yaw),
     pitch:number(data.pitch,-1.48,1.48,p.pitch),slot:Math.floor(number(data.slot,0,EMPTY_SLOT-1,p.slot)),
     press:Number.isSafeInteger(data.press)&&data.press>=0?data.press:undefined,
+    toss:toss?{slot:toss.slot===4||toss.slot===5?toss.slot:-1,frame:readThrowFrame(toss.frame),
+      mode:typeof toss.mode==='string'&&Object.hasOwn(throwModes,toss.mode)?toss.mode:'far',
+      yaw:number(toss.yaw,-1e6,1e6,p.yaw),pitch:number(toss.pitch,-1.48,1.48,p.pitch)}:undefined,
     single:data.single===true,fire:!!data.fire,jump:!!data.jump,aim:!!data.aim,reload:!!data.reload,walk:!!data.walk}
 }
-function spawn(p,place) {
+function spawn(p,place,spawnTick=0) {
   const gear=p.next?validateGear(p.next):loadouts.get(p)??validateGear(p)
   loadouts.set(p,gear)
   Object.assign(p,gear,{mods:gear.mods?{...gear.mods}:undefined,inventoryVersion:0,refillDelay:0})
   Object.assign(p,place,{next:null,hp:MAX_HP,armor:armorFor(p.armorTier).capacity,y:0,vy:0,yaw:spawnYaw(p),pitch:0,slot:0,reload:0,cooldown:0,heat:0,
     recoilX:0,recoilY:0,press:0,held:false,single:false,climbing:0,detach:0,
-    blind:0,queuedThrow:false,shield:2,spawnIn:0,fall:null,aim:false,moving:0,streak:0,swap:0, grounded:true, life:(p.life||0)+1})
+    blind:0,queuedThrow:false,shield:2,spawnIn:0,spawnTick,fall:null,shopping:false,shopTime:0,aim:false,moving:0,streak:0,swap:0, grounded:true, life:(p.life||0)+1})
   p.ammo=gearList(p).map(k=>equipment[k].limited?0:equipment[k].clip)
   p.reserve=gearList(p).map(k=>equipment[k].reserve)
 }
 function actor(id,opts,level,seat=0) {
   const team=+(id>=5)
-  const p={id,seat,team,bot:!opts,name:opts?nameOf(opts.name):names[id],kills:0,deaths:0,critical:0,damage:0,bestStreak:0,bonusPoints:0,
+  const p={id,seat,team,bot:!opts,name:opts?nameOf(opts.name):names[id],kills:0,deaths:0,critical:0,damage:0,bestStreak:0,bonusPoints:0,earned:0,
     ...validateGear(opts||{primary:presets[id],secondary:'glock',armorTier:botArmor[id%5]})}
   spawn(p,level.spawns[team][id%5])
   return p
@@ -111,6 +131,7 @@ export class Match {
     this.nextEffect=1
     this.tickNumber=0
     this.eventSeq=0
+    this.books=new Map()
     this.startRound(random)
   }
   startRound(random){
@@ -130,23 +151,53 @@ export class Match {
     }else{
       // WebSocket seats and match-wide stats belong to the same actors.
       // A new life rejects delayed inputs and clears each bot's old plan.
-      for(const p of this.players)spawn(p,this.level.spawns[p.team][p.id%5])
+      for(const p of this.players){
+        const book=this.books.get(p.id)
+        if(book)p.next=book.begin(this.round,loadouts.get(p),p.next)
+        spawn(p,this.level.spawns[p.team][p.id%5],this.tickNumber)
+      }
     }
   }
-  join(opts) {
+  join(opts,book=new RoundBook()) {
     const humans=t=>this.players.filter(p=>!p.bot&&p.team===t).length
     const team=+(humans(0)>humans(1))
     const vacancy=this.players.find(p=>p.bot&&p.team===team)
     if(!vacancy) return null
-    const p=actor(vacancy.id,opts,this.level,vacancy.seat+1)
+    // A spectator arriving during a break starts paying and earning next round.
+    const gear=this.intermission?(book.selected??validateGear(opts)):book.begin(this.round,opts)
+    const p=actor(vacancy.id,{...gear,name:opts?.name},this.level,vacancy.seat+1)
+    this.books.set(p.id,book)
     delete this.inputs[p.id]
     this.players[p.id]=p
     return p
   }
   leave(id) {
+    const book=this.books.get(id)
+    if(book)book.pending=null
+    this.books.delete(id)
     this.supplies.releaseLimited(this.players[id])
     this.players[id]=actor(id,null,this.level,this.players[id].seat+1)
     delete this.inputs[id]
+  }
+  shop(id,{life,round,open}){
+    const p=this.players[id]
+    if(!p||p.bot||this.finished||this.intermission||p.life!==life||this.round!==round||p.hp>0)return
+    // The room keeps running while a fallen player is in the shop. Limit
+    // the extension once per life, even if the shop is repeatedly reopened.
+    if(open&&!p.shopTime)p.shopTime=SHOP_SECONDS
+    p.shopping=!!open&&p.shopTime>0
+  }
+  planGear(id,request){
+    const p=this.players[id],book=this.books.get(id)
+    if(!book||!p||this.finished||
+      (request.round!==undefined&&request.round!==this.round)||
+      (request.life!==undefined&&request.life!==p.life))return {error:'战局或复活状态已变化，请重新确认'}
+    const between=this.intermission>0
+    const result=book.plan(request,!between&&p.hp<=0&&p.spawnIn>0,request.cost,between)
+    if(result.error)return result
+    p.next=result.gear
+    p.shopping=false
+    return result
   }
   get stations(){return this.supplies.stations}
   get loot(){return this.supplies.loot}
@@ -164,7 +215,7 @@ export class Match {
       const to=this.players[event.to]
       event.toSeat=to?.seat
       event.toLife=to?.life
-      if(event.kill){event.fromName=from?.name;event.toName=to?.name}
+      if(event.kill){event.fromName??=from?.name;event.toName=to?.name}
     }
     this.events.push(event)
   }
@@ -187,11 +238,15 @@ export class Match {
   snapshot() {
     const {players,time,score,finished,stations,loot,projectiles,pulses,clouds,bursts,explosions,round,roundCount,rounds,intermission}=this
     const restocks=this.supplies.waiting.map(({item,remaining})=>({id:item.id,zone:item.zone,source:item.source,remaining}))
-    return {mapId:this.mapId,difficulty:this.difficulty,bonusRule:this.bonusRule,players,time,score,finished,round,roundCount,rounds:rounds.slice(),
+    const aimSamples=players.map(p=>recentAim(p,this.tickNumber))
+    const nearPulse=pulses.length||explosions.some(e=>e.kind==='orb'&&this.tickNumber-e.tick<maxPoseSpan)
+    const motionSamples=nearPulse?players.map(p=>recentMotion(p,this.tickNumber)):undefined
+    return {mapId:this.mapId,difficulty:this.difficulty,bonusRule:this.bonusRule,players,aimSamples,motionSamples,time,score,finished,round,roundCount,rounds:rounds.slice(),
       tick:this.tickNumber,intermission,stations,loot,restocks,projectiles,pulses,clouds,bursts,explosions,events:this.events.splice(0)}
   }
   tick(dt=STEP) {
     if(this.finished)return
+    if(!this.intermission)for(const p of this.players)rememberPose(p,this.tickNumber)
     this.tickNumber++
     if(this.intermission){
       fadeExplosions(this.explosions,dt)
@@ -204,12 +259,23 @@ export class Match {
     advanceEffects(this,dt)
     for(const p of this.players) {
       if(p.hp<=0) {
+        // A player killed earlier in this very step must get the same
+        // countdown as a player whose turn had already passed.
+        if(p.fall?.tick===this.tickNumber)continue
         this.supplies.releaseLimited(p)
-        if((p.spawnIn-=dt)<=0) {
+        if(p.shopTime>0){
+          p.shopTime=p.shopTime<=dt+1e-8?0:p.shopTime-dt
+          if(!p.shopTime)p.shopping=false
+        }
+        if(p.shopping&&p.spawnIn<=dt+1e-9)continue
+        p.spawnIn=p.spawnIn<=dt+1e-9?0:p.spawnIn-dt
+        if(!p.spawnIn) {
           const places=this.level.spawns[p.team]
           const safety=pt=>Math.min(...this.players.filter(q=>q!==p&&q.hp>0).map(q=>Math.hypot(q.x-pt.x,q.z-pt.z)*(q.team===p.team?3:1)))+Math.random()*5
           const scores=places.map(safety)
-          spawn(p,places[scores.indexOf(Math.max(...scores))])
+          const book=this.books.get(p.id)
+          if(book?.pending)p.next=book.respawn()
+          spawn(p,places[scores.indexOf(Math.max(...scores))],this.tickNumber)
           delete this.inputs[p.id]
         }
         continue
@@ -218,10 +284,17 @@ export class Match {
       this.step(p,i,dt)
       if(this.score[1-p.team]===0)break
     }
+    // Resolve the wave against one completed movement step for both teams.
+    advancePulses(this,dt)
     if(this.time===0||this.score.includes(0)){
-      finishPulses(this)
-      this.rounds.push({score:this.score.slice(),duration:Math.round((DURATION-this.time)*1000)/1000})
+      this.pulses.length=0
+      const income=teamIncome(this.score)
       this.finished=this.round===this.roundCount
+      for(const p of this.players){
+        p.earned+=income[p.team]
+        this.books.get(p.id)?.settle(this.round,income[p.team],this.finished)
+      }
+      this.rounds.push({score:this.score.slice(),income,duration:Math.round((DURATION-this.time)*1000)/1000})
       if(!this.finished){
         this.intermission=INTERMISSION
         this.inputs={}
@@ -239,10 +312,14 @@ export class Match {
     // during one simulation step. A held trigger never renews a single shot.
     const pressed=i.press===undefined ? i.fire&&!p.held : i.press>p.press
     if(i.press!==undefined&&pressed)p.press=i.press
+    // Preserve the fraction of a tick between successive automatic shots.
+    // A fresh press, weapon change or reload starts with a full interval.
+    const continuous=p.held&&i.fire&&!pressed&&!p.single&&!p.swap&&!p.reload&&p.slot===i.slot
+    const overrun=continuous&&p.cooldown>0?Math.max(0,dt-p.cooldown):0
     p.held=!!i.fire
-    p.cooldown=Math.max(0,p.cooldown-dt)
+    p.cooldown=p.cooldown<=dt+1e-9?0:p.cooldown-dt
     p.swap=Math.max(0,p.swap-dt)
-    p.shield=Math.max(0,p.shield-dt)
+    p.shield=p.shield<=dt+1e-9?0:p.shield-dt
     p.heat=Math.max(0,p.heat-2.35*dt)
     if(i.slot!==p.slot&&hasSlot(p,i.slot)) {
       p.queuedThrow=false
@@ -251,18 +328,23 @@ export class Match {
     const s=p.slot,w=current(p)
     spring(p,w,dt)
     p.single=modeOf(w,i.single)==='single'
-    const trigger=pressed||(!p.single&&i.fire)
+    const trigger=!i.toss&&(pressed||(!p.single&&i.fire))
     p.aim=!!i.aim && !p.reload && s<2
+    if(w.limited&&pressed&&!p.queuedThrow&&(!i.toss||i.toss.slot===s)){
+      const request=i.toss??{mode:'far',yaw:p.yaw,pitch:p.pitch}
+      // Freeze a copy before movement; neither the next step nor a pending
+      // equip delay should carry the projectile along with the player.
+      const origin=throwOrigin(p,request.frame,this.tickNumber-1,this.explosions)
+      p.queuedThrow={mode:request.mode,yaw:request.yaw,pitch:request.pitch,origin}
+    }
     move(p,i,dt,this.level)
     if(s===EMPTY_SLOT)return
     if(w.limited){
-      // Remember a short tap during the switch animation, even on touch.
-      if(pressed)p.queuedThrow=true
       if(p.queuedThrow&&p.ammo[s]&&p.swap<=0&&p.cooldown<1e-6){
-        p.queuedThrow=false
         p.ammo[s]=0
         p.shield=0
-        launch(this,p,w.id)
+        launch(this,{...p,...p.queuedThrow.origin},w.id,p.queuedThrow)
+        p.queuedThrow=false
         p.slot=firstSlot(p)
         p.swap=.32
         p.cooldown=w.delay
@@ -286,7 +368,7 @@ export class Match {
       this.emit({type:'load',id:p.id})
     } else if(trigger&&p.cooldown<1e-6&&p.ammo[s]) {
       if(s!==2) p.ammo[s]--
-      p.shield=0;p.cooldown=w.delay
+      p.shield=0;p.cooldown=Math.max(0,w.delay-(p.single?0:overrun))
       this.shoot(p,w)
       p.heat=Math.min(1,p.heat+.39)
       if(s===3){
@@ -300,7 +382,8 @@ export class Match {
     const x=p.x,y=p.y+1.58,z=p.z, blade=p.slot===2,orb=p.slot===3
     const mods=modsOf(p,w),spread=spreadFor(p,w)
     const unitDamage=damageOf(w,mods)
-    const yaw=p.yaw+p.recoilX,pitch=aimedPitch(p)
+    // Move the aim point, leaving mouse orientation and recoil independent.
+    const {yaw,pitch}=flashAim(p,p.yaw+p.recoilX,aimedPitch(p))
     const damage=new Map()
     const paths=w.mode?[]:undefined
     let endpoint
@@ -331,15 +414,7 @@ export class Match {
         const first={x:point[0],y:point[1],z:point[2]}
         paths.push(victim?[first]:reflectionPath(this.level,first,face,dx,dy,dz,dist,dist===edge))
       }
-      if(orb){
-        const [X,Y,Z]=point
-        for(const q of this.players) {
-          if(q.team===p.team||q.hp<=0||q.shield>0) continue
-          const distance=Math.hypot(q.x-X,q.y+1-Y,q.z-Z)
-          if(distance<5 && clearView(X-dx*.05,Y-dy*.05,Z-dz*.05,q.x,q.y+1,q.z,this.level))
-            damage.set(q,{orb:Math.round(unitDamage-10*distance)})
-        }
-      }else if(victim){
+      if(!orb&&victim){
         const hits=damage.get(victim)||{}
         hits[part]=(hits[part]||0)+unitDamage
         damage.set(victim,hits)
@@ -349,34 +424,60 @@ export class Match {
     // Both perspectives and every pellet share the position at emission,
     // even if the actor moves again before the next snapshot.
     const origin=[x,y,z]
-    const projectile=orb?launchPulse(this,p,origin,endpoint):undefined
+    const projectile=orb?launchPulse(this,p,origin,endpoint,unitDamage):undefined
     this.emit({type:'shot',id:p.id,team:p.team,weapon:w.id,unitDamage,origin,end:endpoint,paths,projectile,kick,quiet:mods.includes('quiet')})
+    if(!orb)this.applyHits(p,w.id,damage)
+  }
+  pulseHit(pulse){
+    const {x,y,z,origin,team,owner,seat,life}=pulse
+    const dx=origin[0]-x,dy=origin[1]-y,dz=origin[2]-z
+    // Start the cover check on the incoming side of the impacted surface.
+    const offset=Math.min(1,.05/(Math.hypot(dx,dy,dz)||1))
+    const damage=new Map()
+    for(const q of this.players){
+      if(q.team===team||q.hp<=0||q.shield>0)continue
+      const distance=Math.hypot(q.x-x,q.y+1-y,q.z-z)
+      if(distance<PULSE_RADIUS&&clearView(x+dx*offset,y+dy*offset,z+dz*offset,q.x,q.y+1,q.z,this.level))
+        damage.set(q,{orb:Math.round(pulse.damage-10*distance)})
+    }
+    const source=this.players.find(p=>p.id===owner&&p.seat===seat&&p.life===life)
+    this.applyHits(source,'orb',damage,pulse)
+  }
+  applyHits(p,weapon,damage,pulse){
+    // The original seat may now be occupied by another player.
+    const source=pulse?{id:pulse.owner,seat:pulse.seat,life:pulse.life,fromName:pulse.ownerName,projectile:pulse.id}:{id:p.id}
     for(const [q,hits] of damage) {
       const result=resolveDamage(q,hits)
       // HP loss is counted first. Only the remaining team points can be
       // debited as a streak bonus, never as additional personal damage.
       const loss=Math.min(this.score[q.team],result.amount)
       let bonus=0
-      p.damage+=result.amount
+      if(p)p.damage+=result.amount
       if(result.kill) {
         this.supplies.releaseLimited(q)
         q.spawnIn=RESPAWN;q.deaths++;q.streak=0
         // Resolve the resting pose once, before other actors move or leave.
         q.fall=planFall(q,true,this.players,this.level)
-        p.kills++
-        p.streak=Math.min(STREAK_CAP,p.streak+1)
-        p.bestStreak=Math.max(p.bestStreak,p.streak)
-        bonus=Math.min(this.score[q.team]-loss,streakBonus(p.streak,this.bonusRule))
-        p.bonusPoints+=bonus
-        if(result.critical)p.critical++
+        q.fall.tick=this.tickNumber
+        if(p){
+          p.kills++
+          if(result.critical)p.critical++
+          if(p.hp>0){
+            p.streak=Math.min(STREAK_CAP,p.streak+1)
+            p.bestStreak=Math.max(p.bestStreak,p.streak)
+            bonus=Math.min(this.score[q.team]-loss,streakBonus(p.streak,this.bonusRule))
+            p.bonusPoints+=bonus
+          }
+        }
       }
       const points=loss+bonus
       this.score[q.team]-=points
-      this.emit({type:'hit',id:p.id,to:q.id,...result,points,bonus,streak:p.streak,weapon:w.id})
-      if(result.kill&&p.streak>=STREAK_START){
+      this.emit({type:'hit',...source,to:q.id,...result,points,bonus,streak:p?.streak??0,weapon})
+      if(result.kill&&p?.streak>=STREAK_START){
         // Freeze identity and level at the instant of each elimination. One
         // frame can contain several awards or even the attacker's own death.
-        this.emit({type:'streak',id:p.id,name:p.name,team:p.team,streak:p.streak,bonus})
+        this.emit({type:'streak',id:p.id,name:p.name,team:p.team,streak:p.streak,bonus,
+          ...(pulse?{projectile:pulse.id,weapon:'orb'}:{})})
       }
       if(this.score[q.team]===0)break
     }

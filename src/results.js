@@ -1,5 +1,7 @@
 import {icon} from './icons.js'
 import {outcomeFor,tally} from './rounds.js'
+import {teamIncome} from './economy.js'
+import {gold} from './economy-ui.js'
 
 const captions={win:'VICTORY',loss:'DEFEAT',draw:'DRAW'}
 const short={win:'胜',loss:'负',draw:'平'}
@@ -21,14 +23,14 @@ export function roundRecord(state,me,stats,clock){
   const rows=state.rounds.map(({score,duration},i)=>{
     const outcome=outcomeFor(score,me.team)
     return '<tr><td>第 '+(i+1)+' 局</td><td>'+score[me.team]+'</td><td>'+score[1-me.team]+
-      '</td><td>'+clock(duration)+'</td><td class="'+outcome+'">'+results[outcome]+'</td></tr>'
+      '</td><td>'+clock(duration)+'</td><td class="gain">+'+gold(teamIncome(score)[me.team])+'</td><td class="'+outcome+'">'+results[outcome]+'</td></tr>'
   }).join('')
   return '<details class="round-record"><summary><strong>我方 '+breakdown(stats,me.team)+'</strong>'+
     '<span class="round-chips">'+roundChips(state,me.team)+'</span><small>各局详情</small></summary>'+
-    '<table><thead><tr><th>局次</th><th>我方战力</th><th>对方战力</th><th>用时</th><th>结果</th></tr></thead><tbody>'+rows+'</tbody></table></details>'
+    '<table><thead><tr><th>局次</th><th>我方战力</th><th>对方战力</th><th>用时</th><th>每人收入</th><th>结果</th></tr></thead><tbody>'+rows+'</tbody></table></details>'
 }
 
-export function roundBreak(state,me,outcome){
+export function roundBreak(state,me,outcome,money=''){
   const stats=tally(state.rounds)
   const side=t=>'<div class="round-side '+(t?'red':'blue')+'"><span>'+(t?'赤焰队':'蓝锋队')+
     (me.team===t?' · 我方':'')+'</span><b>'+stats.wins[t]+'</b><small>胜局</small></div>'
@@ -36,7 +38,7 @@ export function roundBreak(state,me,outcome){
     '<div class="round-teams">'+side(0)+'<div><strong>本局'+results[outcome]+'</strong>'+
     '<p>剩余战力　'+state.score[0]+' : '+state.score[1]+'</p></div>'+side(1)+'</div>'+
     '<div class="round-progress"><b>我方 '+breakdown(stats,me.team)+'</b><span class="round-chips">'+roundChips(state,me.team)+'</span></div>'+
-    '<div class="round-next">第 '+(state.round+1)+' 局将在 <b id="roundSeconds"></b> 秒后开始</div></div>'
+    money+'<div class="round-next">第 '+(state.round+1)+' 局将在 <b id="roundSeconds"></b> 秒后开始</div></div>'
 }
 
 // The mark is assembled from facets so the two halves of the defeated

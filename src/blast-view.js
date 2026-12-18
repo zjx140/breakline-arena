@@ -1,11 +1,11 @@
 import * as T from 'three'
 import {clearView} from './terrain.js'
-import {EXPLOSION_SECONDS} from './utility.js'
+import {EXPLOSION_SECONDS,PULSE_RADIUS} from './utility.js'
 
 const palette={
   flash:{tone:0xffd951,core:0xfffee1,radius:2.45},
   smoke:{tone:0xe5f9ff,core:0xc6e2ea,radius:1.86},
-  orb:{tone:0x28efff,core:0xecffff,radius:5}
+  orb:{tone:0x28efff,core:0xecffff,radius:PULSE_RADIUS}
 }
 
 // A set of tapered streaks radiating in three dimensions. All clients use
@@ -129,11 +129,42 @@ export class BlastView{
     this.geometry={ball:new T.IcosahedronGeometry(1,1),shell:new T.IcosahedronGeometry(1,2),
       beam:new T.BoxGeometry(1,1,1),ring:new T.RingGeometry(.971,1,64),spokes:spokes()}
     this.items=new Map()
+    this.spare=new Map()
+  }
+  create(phase){
+    const group=phase==='flight'?new Pulse(this.geometry):new Blast(this.geometry,phase)
+    group.phase=phase
+    return group
+  }
+  warm(renderer,world){
+    if(this.warmed)return
+    // Build both wireframe buffers and transparent shader variants during
+    // map loading. Keep one of each group ready for the first live frame.
+    const stage=new T.Scene(),camera=new T.PerspectiveCamera(60,1,.1,10)
+    camera.position.z=4
+    stage.fog=world.fog
+    for(const phase of ['flight',...Object.keys(palette)]){
+      const group=this.create(phase)
+      this.spare.set(phase,group)
+      stage.add(group)
+    }
+    const box=renderer.getScissor(new T.Vector4()),enabled=renderer.getScissorTest()
+    try{
+      renderer.setScissor(0,0,1,1)
+      renderer.setScissorTest(true)
+      renderer.render(stage,camera)
+      this.warmed=true
+    }finally{
+      stage.clear()
+      renderer.setScissor(box)
+      renderer.setScissorTest(enabled)
+    }
   }
   remove(id,group){
     this.items.delete(id)
     group.removeFromParent()
-    for(const mesh of group.children)mesh.material.dispose()
+    if(!this.spare.has(group.phase))this.spare.set(group.phase,group)
+    else for(const mesh of group.children)mesh.material.dispose()
   }
   clear(){
     for(const [id,group] of this.items)this.remove(id,group)
@@ -146,8 +177,8 @@ export class BlastView{
       const phase=pulse?'flight':e.kind
       if(group?.phase!==phase){
         if(group)this.remove(e.id,group)
-        group=pulse?new Pulse(this.geometry):new Blast(this.geometry,e.kind)
-        group.phase=phase
+        group=this.spare.get(phase)??this.create(phase)
+        this.spare.delete(phase)
         this.root.add(group)
         this.items.set(e.id,group)
       }

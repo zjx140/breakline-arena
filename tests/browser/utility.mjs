@@ -96,7 +96,7 @@ try{
       await shot('clear')
     }else{
       await p.waitForSelector('#flashVeil:visible')
-      await waitText('visionStatus','视野干扰')
+      await waitText('visionStatus','闪光致盲')
       await shot('veil')
       await waitText('visionStatus','眩晕中')
       await p.waitForFunction(()=>Number(document.querySelector('#flashVeil').style.opacity)<.35)

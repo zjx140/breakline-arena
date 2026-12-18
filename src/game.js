@@ -1,8 +1,8 @@
-import {Match,STEP,clamp} from './match.js'
+import {Match,MatchClock,STEP,clamp} from './match.js'
 import {current,validateGear,gearList,hasSlot,firstSlot,EMPTY_SLOT} from './gear.js'
 import {nearby} from './supplies.js'
 import {settings as s,$,toast,enableAudio,fx,syncMusic,updateMatchAudio,playImpact,resultCue} from './settings.js'
-import {lobby,initMenu,closeDialog,back,modal,armory,pauseMenu,finish} from './menu.js'
+import {lobby,initMenu,closeDialog,back,modal,armory,pauseMenu,finish,syncLobby,refreshOffer,lowFunds,checkRoomWallet} from './menu.js'
 import {View} from './view.js'
 import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
 import {resetStreaks} from './streak.js'
@@ -12,24 +12,82 @@ import {MouseLook} from './look-input.js'
 import {INTERMISSION,tally,outcomeFor} from './rounds.js'
 import {roundBreak} from './results.js'
 import {RoomTimeline} from './lan-sync.js'
+import {throwFrame} from './throw-pose.js'
 import {EXPLOSION_SECONDS,fadeExplosions} from './utility.js'
+import {playerId,cacheRoomWallet,lobbyWallet,refreshWallets,soloBook} from './wallet.js'
+import {budgetGear,quote} from './economy.js'
+import {gold,roundMoney} from './economy-ui.js'
 
 const canvas=$('world')
-let view,sim,socket,state,me,myId,life,inventoryVersion,frame,last=0,acc=0,age=0,sendTimer=0,joinTimer
+let view,sim,socket,state,me,myId,life,inventoryVersion,frame,last=0,simAt=0,simClock,age=0,sendTimer=0,joinTimer
 let playing=false,paused=false,locked=false,waiting=false,touch=false
 let yaw=0,pitch=0,slot=0,fire=false,tap=false,aim=false,reload=false,jump=false,tab=false
 let stickX=0,stickY=0
 const keys=new Set()
 const singleFire=new Set()
 const mouse=new MouseLook(look)
+let lookSession=0
+function resetLook(){
+  mouse.reset(performance.now())
+  lookSession++
+}
 const timeline=new RoomTimeline()
+const pulseFeedback=[]
+let localBook,roomBook,waitingOrder,heldLife,lastBalance,order=0
+function shopContext(inMatch=true){
+  const wallet=inMatch?(localBook?.snapshot()??roomBook):null
+  const active=!!(inMatch&&state&&!state.intermission&&!state.finished)
+  return {...(wallet??lobbyWallet(lobby.mode)),owned:inMatch?wallet?.owned??[]:[],inMatch,
+    discount:!!(active&&me?.hp<=0&&me.spawnIn>0),between:!!(inMatch&&state?.intermission),
+    selected:inMatch?(me?.next??wallet?.selected):null,
+    seconds:inMatch&&socket&&me?.shopping?Math.ceil(me.shopTime-1e-8):0}
+}
+function holdShop(open){
+  if(!socket||!me||!playing)return
+  if(open){
+    if(me.hp>0||state.intermission||heldLife===life)return
+    heldLife=life
+  }else{
+    if(heldLife!==life)return
+    heldLife=null
+  }
+  send({type:'shop',open,life,round:state.round})
+}
 const heldPads=new Set()
 let press=0,activeRound=0
+let throwButtons=0,toss,displayedThrow
 const live=()=>playing&&!paused&&!state?.intermission&&me&&me.hp>0
 const syncHearing=()=>updateMatchAudio(live()&&!state.finished?me:null,state?.clouds,yaw,view?.level)
 document.addEventListener('visibilitychange',syncHearing)
-function pressFire(){
-  if(live()&&!fire){press++;fire=tap=true}
+const holdingGrenade=()=>slot>=4&&slot<EMPTY_SLOT&&hasSlot(me,slot)
+const throwMode=()=>throwButtons===3?'mid':throwButtons===2?'near':throwButtons===1?'far':null
+function pressButton(bit){
+  if(!live())return
+  if(holdingGrenade()){
+    if(!throwButtons)displayedThrow=null
+    if(!toss&&!me.queuedThrow)throwButtons|=bit
+    fire=tap=aim=false
+  }else if(bit===2)aim=touch?!aim:true
+  else if(!fire){press++;fire=tap=true}
+}
+function releaseButton(bit,commit){
+  if(throwButtons&bit){
+    // Release either button to commit a two-button throw exactly once.
+    if(commit&&live()&&holdingGrenade()){
+      const mode=throwMode()
+      toss=displayedThrow?.mode===mode&&displayedThrow.slot===slot
+        ?displayedThrow:{mode,slot,yaw,pitch}
+      press++
+    }
+    throwButtons=0
+  }
+  if(bit===1)fire=false
+  else if(!touch)aim=false
+}
+function selectSlot(next){
+  if(next!==slot)throwButtons=0
+  slot=next
+  if(holdingGrenade())fire=tap=aim=false
 }
 function toggleMode(){
   if(!live())return
@@ -44,7 +102,9 @@ function toggleMode(){
   sendTimer=0
 }
 function clearInput(){
-  mouse.reset()
+  resetLook()
+  throwButtons=0
+  displayedThrow=null
   for(const cancel of heldPads)cancel()
   keys.clear()
   fire=tap=aim=jump=reload=tab=false
@@ -60,12 +120,13 @@ function lock(){
   }catch{toast('按住鼠标拖动视角，按 P 打开菜单')}
 }
 function unlock(){
-  mouse.reset()
+  resetLook()
   locked=false
   if(document.pointerLockElement)document.exitPointerLock()
 }
 function pause(forGear=false) {
   if(!playing||paused)return
+  pulseFeedback.length=0
   paused=true;clearInput();unlock()
   syncHearing()
   if(socket&&me)send({type:'input',round:state.round,life:me.life,...input()})
@@ -74,10 +135,12 @@ function pause(forGear=false) {
 }
 function resume(){
   if(!playing)return
-  paused=false;closeDialog();last=performance.now();lock()
+  holdShop(false)
+  paused=false;closeDialog();last=simAt=performance.now();lock()
   syncHearing()
 }
 function leave(){
+  const hadWallet=!!roomBook
   playing=waiting=paused=false
   clearRound()
   syncHearing()
@@ -88,15 +151,21 @@ function leave(){
   unlock();clearInput();closeDialog()
   timeline.reset()
   sim=state=me=null
+  localBook=roomBook=waitingOrder=heldLife=null
+  refreshWallets();syncLobby()
   $('game').hidden=true
   $('backdrop').hidden=$('lobby').hidden=false
+  if(hadWallet)checkRoomWallet()
   syncMusic()
   $('start').disabled=false
 }
-function equip(gear){
+function equip(gear,cost,callback){
+  if(waitingOrder)return
   const next=validateGear(gear)
-  if(sim)me.next=next
-  else send({type:'gear',...next})
+  const request={type:'gear',...next,cost,life,round:state.round,order:++order}
+  if(sim)return callback(sim.planGear(myId,request))
+  waitingOrder={order,callback}
+  send(request)
 }
 function interact(action){
   if(!live())return
@@ -113,8 +182,12 @@ function interact(action){
     if(result)inventoryNotice(result)
   }else send(message)
 }
-function start(replay){
+function start(replay,cheap=false){
   if(playing||waiting)return
+  refreshWallets()
+  const bank=lobbyWallet(lobby.mode)
+  const bill=quote(cheap?budgetGear:s)
+  if(!lobby.mode&&!cheap&&bank.balance<bill.total)return lowFunds(bill.total,bank.balance,()=>start(replay,true))
   $('toast').hidden=true
   if(lobby.mode&&location.protocol==='file:'){
     modal('lan-help','启动局域网对战',
@@ -129,6 +202,7 @@ function start(replay){
     return toast('无法启动 3D 画面，请在支持 WebGL 2 的浏览器中开启硬件加速')
   }
   view.reset()
+  roomBook=localBook=lastBalance=heldLife=waitingOrder=null
   timeline.reset()
   clearRound()
   resetHud()
@@ -137,9 +211,9 @@ function start(replay){
   touch=matchMedia('(pointer:coarse)').matches
   $('touch').hidden=!touch
   $('start').disabled=true
-  age=acc=life=sendTimer=0
+  age=life=sendTimer=0
   myId=null
-  const config={name:s.name,...validateGear(s),difficulty:replay?.difficulty??s.difficulty,room:lobby.room,
+  const config={name:s.name,...bill.gear,difficulty:replay?.difficulty??s.difficulty,room:lobby.room,
     mapId:getMap(replay?.mapId??s.mapId).id,bonusRule:replay?.bonusRule??s.bonusRule,roundCount:replay?.roundCount??s.roundCount}
   if(lobby.mode){
     waiting=true
@@ -148,11 +222,30 @@ function start(replay){
       socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/play')
     }catch{leave();toast('无法连接，请检查局域网地址');return}
     joinTimer=setTimeout(()=>{if(waiting){leave();toast('连接超时，请检查房主服务是否开启')}},7000)
-    socket.onopen=()=>send({type:'join',...config})
+    socket.onopen=()=>send({type:'join',playerKey:playerId(),...config})
     socket.onclose=e=>{if(playing||waiting){leave();toast(e.reason||'与房主的连接已断开')}}
     socket.onmessage=e=>{
       const data=JSON.parse(e.data)
       if(data.type==='ready'){myId=data.id;return}
+      if(data.type==='funds'){
+        cacheRoomWallet(data.book)
+        leave()
+        lowFunds(data.cost,data.book.balance,()=>start(replay,true))
+        return
+      }
+      if(data.type==='wallet'){
+        roomBook=data.book
+        cacheRoomWallet(roomBook)
+        return
+      }
+      if(data.type==='gearResult'){
+        if(waitingOrder?.order===data.order){
+          const {callback}=waitingOrder
+          waitingOrder=null
+          callback(data)
+        }
+        return
+      }
       if(data.type==='inventory'){
         if(data.life===life)inventoryNotice(data.message)
         return
@@ -164,10 +257,13 @@ function start(replay){
       if(data.finished)end()
     }
   }else{
+    simClock=new MatchClock()
     sim=Match.fromSettings(config)
-    myId=sim.join(config).id
     state=sim
-    if(begin())sync()
+    if(!begin())return
+    localBook=soloBook()
+    myId=sim.join(config,localBook).id
+    sync()
   }
 }
 function begin(){
@@ -188,13 +284,14 @@ function begin(){
   if(lobby.mode&&(level.id!==getMap(s.mapId).id||state.roundCount!==s.roundCount)){
     toast('已跟随房间设置 · '+level.name+' · '+state.roundCount+' 局')
   }
-  last=performance.now()
+  last=simAt=performance.now()
   lock()
   frame=requestAnimationFrame(run)
   return true
 }
 function clearRound(){
   activeRound=0
+  pulseFeedback.length=0
   resultCue()
   $('roundBreak').hidden=$('roundStatus').hidden=true
   $('roundBreak').replaceChildren()
@@ -203,6 +300,7 @@ function clearRound(){
 function syncRound(){
   const panel=$('roundBreak')
   if(state.round!==activeRound){
+    pulseFeedback.length=0
     if(activeRound){
       clearInput()
       resetHud()
@@ -225,15 +323,14 @@ function syncRound(){
   if(panel.hidden){
     clearInput()
     resetHud()
-    // Preserve the closing shot without replaying its feedback on a late
-    // join. The score and input are already locked for the intermission.
-    for(const e of [...(state.traces??[]),...state.events]){
-      if(e.type==='shot'&&e.paths)view.shot(state.players[e.id],e,false,state.frame?e.tick*STEP:undefined,true)
-    }
+    $('toast').hidden=true
+    // The last broadcast can contain live shots as well as silent history.
+    // Play those shots once before showing the intermission.
+    presentEvents(true)
     if(!paused)view.draw(state,me,0,me.yaw,me.pitch)
     const outcome=outcomeFor(state.score,me.team)
     panel.dataset.result=outcome
-    panel.innerHTML=roundBreak(state,me,outcome)
+    panel.innerHTML=roundBreak(state,me,outcome,roundMoney(shopContext(),state))
     panel.hidden=false
     $('game').classList.add('between')
     if(!paused)resultCue(outcome)
@@ -248,26 +345,47 @@ function sync(){
   me=state.players[myId]
   if(state.roundCount>1)syncRound()
   if(life!==me.life){
+    heldLife=null
     life=me.life
     inventoryVersion=me.inventoryVersion
     press=0
+    toss=undefined
     yaw=me.yaw;pitch=me.pitch;slot=me.slot
     clearInput()
+    if(!state.intermission&&(roomBook??localBook)?.current?.budget&&me.life===1)toast('金币不足，本局已启用经济配装')
   }
   if(inventoryVersion!==me.inventoryVersion){
     inventoryVersion=me.inventoryVersion
     slot=me.slot
+    throwButtons=0
+    toss=undefined
     fire=tap=aim=reload=false
     sendTimer=0
   }
-  if(!hasSlot(me,slot))slot=firstSlot(me)
-  syncHearing()
-  if(state.intermission){
-    state.events.length=0
-    return
+  if(me.hp<=0)throwButtons=0
+  if(toss&&me.press>=press)toss=undefined
+  if(!hasSlot(me,slot))selectSlot(firstSlot(me))
+  const balance=localBook?.wallet.balance??roomBook?.balance
+  if(lastBalance!==balance){
+    lastBalance=balance
+    $('hudCoins').textContent=gold(balance??lobbyWallet(lobby.mode).balance)
   }
+  if(paused){
+    if(['armory','armor','damage'].includes(lobby.dialog))holdShop(true)
+    refreshOffer()
+  }
+  syncHearing()
+  if(!state.intermission)presentEvents()
+  state.events.length=0
+}
+function presentEvents(closing=false){
   for(const e of state.traces||[])view.shot(state.players[e.id],e,false,e.tick*STEP,true)
   for(const e of state.events){
+    if(closing&&(e.type!=='shot'||!e.paths))continue
+    if((e.type==='hit'||e.type==='streak')&&e.weapon==='orb'&&state.frame&&timeline.previous&&!paused){
+      pulseFeedback.push(e)
+      continue
+    }
     const elapsed=state.frame?(state.tick-e.tick)*STEP:0
     if((elapsed>.35||paused)&&e.type!=='streak'&&e.type!=='hit'){
       if(e.type==='shot'&&e.paths)view.shot(state.players[e.id],e,false,e.tick*STEP,true)
@@ -280,10 +398,10 @@ function sync(){
       if(e.paths&&live())playImpact(e,me,yaw,view.level)
     }
   }
-  state.events.length=0
 }
 function end(){
   if(!playing)return
+  $('toast').hidden=true
   playing=paused=false;clearInput();unlock()
   syncHearing()
   if(socket){socket.onmessage=socket.onclose=null;socket.close();socket=null}
@@ -315,27 +433,42 @@ function input(){
   const x=Number(keys.has('KeyD'))-Number(keys.has('KeyA'))+stickX
   const z=Number(keys.has('KeyS'))-Number(keys.has('KeyW'))+stickY
   const cos=Math.cos(yaw),sin=Math.sin(yaw)
-  return {x:x*cos+z*sin,z:-x*sin+z*cos,yaw,pitch,fire:fire||tap,press,version:inventoryVersion,
+  return {x:x*cos+z*sin,z:-x*sin+z*cos,yaw,pitch,fire:fire||tap,press,toss,version:inventoryVersion,
     single:singleFire.has(gearList(me)[slot]),aim,slot,reload,jump:jump||keys.has('Space'),walk:keys.has('ShiftLeft')||keys.has('ShiftRight')}
+}
+// Finish elapsed input time before changing a key or trigger. At 30 Hz a
+// release can otherwise erase two simulation ticks from the previous frame.
+function advanceSolo(ms){
+  if(!sim||!playing||paused||ms<=simAt)return
+  const steps=simClock.advance((ms-simAt)/1000)
+  simAt=ms
+  for(let n=0;n<steps&&!sim.finished;n++){
+    if(live())sim.inputs[myId]=input()
+    sim.tick();sync()
+    tap=reload=jump=false
+  }
+}
+function sendInput(){
+  if(!socket||!live())return
+  send({type:'input',round:state.round,life:me.life,...input()})
+  tap=jump=reload=false
 }
 function run(ms){
   if(!playing)return
-  const dt=clamp((ms-last)/1000,0,.15)
+  // Keep view animation smoothing separate from elapsed game time.
+  const elapsed=Math.max(0,(ms-last)/1000)
+  const dt=Math.min(elapsed,.15)
   last=ms
   if(!paused){
     age+=dt
-    if(sim){
-      acc+=dt
-      while(acc>=STEP&&!sim.finished){
-        if(live())sim.inputs[myId]=input()
-        sim.tick();sync()
-        acc-=STEP;tap=reload=jump=false
-      }
-    }else if(!state.intermission){
+    if(sim)advanceSolo(ms)
+    else if(!state.intermission){
       sendTimer-=dt
-      if(sendTimer<=0||tap||reload||jump){
-        send({type:'input',round:state.round,life:me.life,...input()})
-        sendTimer=1/60;tap=jump=reload=false
+      if(sendTimer<=1e-9||tap||reload||jump){
+        sendInput()
+        // Retain fractional frame time at 75/90/144 Hz without queuing
+        // a burst of obsolete inputs after a slow frame.
+        sendTimer=STEP+(sendTimer<0&&sendTimer>-STEP?sendTimer:0)
       }
     }
     if(state.intermission>INTERMISSION-.75){
@@ -343,14 +476,21 @@ function run(ms){
     }else if(!state.intermission){
       const shown=timeline.sample(ms)??state
       const player=shown.players[myId]
-      const vision=view.draw(shown,player,dt,yaw,pitch)
-      hud(shown,player,dt,tab,age,touch,vision)
+      while(pulseFeedback.length&&pulseFeedback[0].tick<=shown.tick)onEvent(pulseFeedback.shift(),shown,player,view)
+      const mode=slot===player.slot&&player.hp>0?throwMode():null
+      const vision=view.draw(shown,player,dt,yaw,pitch,mode)
+      // Keep the exact pose and aim represented by the last drawn guide.
+      // A mouseup may advance several solo ticks before it is dispatched.
+      displayedThrow=mode&&vision.throwRange!==undefined
+        ?{mode,slot,yaw,pitch,frame:throwFrame(shown)}:null
+      hud(shown,player,dt,tab,age,touch,vision,mode)
     }
     if(state.finished){end();return}
   }
   frame=requestAnimationFrame(run)
 }
 function look(x,y){
+  if(!Number.isFinite(x)||!Number.isFinite(y))return
   const k=.0021*s.sensitivity/100/(aim?current(me).zoom:1)
   yaw-=x*k
   pitch=clamp(pitch-y*k,-1.48,1.48)
@@ -359,18 +499,18 @@ function cycle(dir){
   if(slot===EMPTY_SLOT)return
   for(let n=1;n<=EMPTY_SLOT;n++){
     const next=(slot+dir*n+EMPTY_SLOT)%EMPTY_SLOT
-    if(hasSlot(me,next)){slot=next;return}
+    if(hasSlot(me,next)){selectSlot(next);return}
   }
 }
 document.addEventListener('pointerlockchange',()=>{
-  mouse.reset()
+  resetLook()
   const prior=locked
   locked=document.pointerLockElement===canvas
   if(prior&&!locked&&playing&&!paused)pause()
   if(locked&&(!playing||paused))unlock()
 })
 document.addEventListener('pointermove',e=>{
-  if(live()&&!touch&&locked&&document.pointerLockElement===canvas)mouse.collect(e)
+  if(live()&&!touch&&!document.hidden&&locked&&document.pointerLockElement===canvas)mouse.collect(e)
 })
 document.addEventListener('mousemove',e=>{
   if(!live()||touch||document.hidden)return
@@ -380,21 +520,28 @@ document.addEventListener('mousemove',e=>{
 })
 canvas.addEventListener('mousedown',e=>{
   if(!live()||touch)return
+  advanceSolo(e.timeStamp)
+  if(!live())return
   if(!locked){
     if(e.button===0||e.button===2)mouse.beginDrag(e)
     lock()
   }
-  if(e.button===0)pressFire()
-  if(e.button===2)aim=true
+  if(e.button===0||e.button===2)pressButton(e.button===0?1:2)
+  sendInput()
 })
 document.addEventListener('mouseup',e=>{
-  if(!locked&&!(e.buttons&3))mouse.reset()
-  if(e.button===0)fire=false
-  if(e.button===2)aim=false
+  if(!locked&&!(e.buttons&3))mouse.reset(e.timeStamp)
+  if(touch||!live())return
+  advanceSolo(e.timeStamp)
+  if(e.button===0||e.button===2)releaseButton(e.button===0?1:2,true)
+  sendInput()
 })
 canvas.addEventListener('contextmenu',e=>e.preventDefault())
 canvas.addEventListener('wheel',e=>{
+  if(!live())return
+  advanceSolo(e.timeStamp)
   if(live())cycle(e.deltaY>0?1:-1)
+  sendInput()
 },{passive:true})
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
@@ -406,6 +553,7 @@ document.addEventListener('keydown',e=>{
   if(!playing||paused)return
   if(['Space','Tab','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault()
   if(e.repeat)return
+  advanceSolo(e.timeStamp)
   keys.add(e.code)
   if(e.code==='KeyP')return pause()
   if(e.code==='KeyB')return pause(true)
@@ -419,49 +567,64 @@ document.addEventListener('keydown',e=>{
   if(e.code==='Space')jump=true
   if(/^Digit[1-6]$/.test(e.code)){
     const n=Number(e.code.slice(-1))-1
-    if(hasSlot(me,n))slot=n
+    if(hasSlot(me,n))selectSlot(n)
     else inventoryNotice('该栏为空，请拾取装备')
   }
+  sendInput()
 })
 document.addEventListener('keyup',e=>{
+  if(!keys.has(e.code))return
+  advanceSolo(e.timeStamp)
   keys.delete(e.code)
   if(e.code==='Tab')tab=false
+  sendInput()
 })
 window.addEventListener('blur',()=>{if(playing&&!paused)pause()})
-window.addEventListener('resize',()=>mouse.reset())
-document.addEventListener('visibilitychange',()=>mouse.reset())
-document.addEventListener('mouseleave',()=>{if(!locked)mouse.reset()})
+window.addEventListener('resize',resetLook)
+window.addEventListener('focus',resetLook)
+document.addEventListener('visibilitychange',resetLook)
+document.addEventListener('mouseleave',()=>{if(!locked)resetLook()})
 function pad(el,down,move,up){
   let pointer=null
-  function cancel(){
+  function cancel(event){
     const id=pointer
     pointer=null
     heldPads.delete(cancel)
     if(el.hasPointerCapture(id))el.releasePointerCapture(id)
-    up?.()
+    up?.(event)
   }
   el.addEventListener('pointerdown',e=>{
     if(pointer!==null||!touch||!live()||e.pointerType==='mouse')return
+    advanceSolo(e.timeStamp)
+    if(!live())return
     e.preventDefault()
     el.setPointerCapture(e.pointerId)
     heldPads.add(cancel)
     pointer=e.pointerId;down(e)
+    sendInput()
   })
   el.addEventListener('pointermove',e=>{if(e.pointerId===pointer)move?.(e)})
   for(const event of ['pointerup','pointercancel','lostpointercapture']){
-    el.addEventListener(event,e=>{if(e.pointerId===pointer)cancel()})
+    el.addEventListener(event,e=>{
+      if(e.pointerId!==pointer)return
+      advanceSolo(e.timeStamp)
+      cancel(e);sendInput()
+    })
   }
 }
 function lookPad(el,down,up){
   // Each captured finger has its own origin, even with two simultaneous drags.
-  let px,py
-  function track(e){px=e.clientX;py=e.clientY}
+  let px,py,session
+  function track(e){px=e.clientX;py=e.clientY;session=lookSession}
   pad(el,e=>{track(e);down?.()},e=>{
-    if(live())look((e.clientX-px)*2.15,(e.clientY-py)*2.15)
+    // A resize or return to the tab can change the coordinate space.
+    // Re-anchor the held finger before accepting relative movement.
+    if(live()&&session===lookSession)look((e.clientX-px)*2.15,(e.clientY-py)*2.15)
     track(e)
   },up)
 }
 function steer(e){
+  advanceSolo(e.timeStamp)
   const b=$('stick').getBoundingClientRect(),r=b.width*.35
   const x=e.clientX-b.left-b.width/2,y=e.clientY-b.top-b.height/2
   const f=Math.max(r,Math.hypot(x,y))
@@ -470,9 +633,9 @@ function steer(e){
 }
 pad($('stick'),steer,steer,()=>{stickX=stickY=0;$('stick').firstElementChild.style.transform=''})
 lookPad(canvas)
-lookPad($('fire'),pressFire,()=>fire=false)
+lookPad($('fire'),()=>pressButton(1),e=>releaseButton(1,e?.type==='pointerup'))
 pad($('fireMode'),toggleMode)
-pad($('aim'),()=>aim=!aim)
+lookPad($('aim'),()=>pressButton(2),e=>releaseButton(2,e?.type==='pointerup'))
 pad($('reload'),()=>reload=true)
 pad($('swap'),()=>cycle(1))
 pad($('jump'),()=>jump=true)
@@ -480,4 +643,9 @@ pad($('dropAction'),()=>interact('drop'))
 pad($('lootAction'),()=>interact('take'))
 pad($('refillAction'),()=>interact('refill'))
 $('touchPause').onclick=()=>pause()
-initMenu({start,leave,equip,resume,resize:()=>view?.resize(s),rule:()=>state?.bonusRule??s.bonusRule})
+$('respawnShop').onclick=()=>{if(me?.hp<=0)pause(true)}
+refreshWallets()
+initMenu({start,leave,equip,resume,shopContext,holdShop,resize:()=>view?.resize(s),rule:()=>state?.bonusRule??s.bonusRule})
+window.addEventListener('storage',()=>{
+  if(!playing&&!waiting){refreshWallets();syncLobby()}
+})

@@ -51,6 +51,7 @@ async function run(){
       return (await reply)[0]
     }
     const saved=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('breakline-v1')))
+    const ledger=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('breakline-room-coins-v1')))
     const shot=(p,name)=>p.screenshot({path:'.qa/rounds-'+name+'.jpg',quality:94,animations:'disabled'})
     const click=(p,name)=>p.click('[data-action="'+name+'"]')
     const wide={width:1280,height:800},mobile={width:390,height:844},landscape={width:844,height:390}
@@ -103,7 +104,8 @@ async function run(){
       assert.equal((await saved(p)).history.length,0)
     }
     const scores=[[60,0],[0,200],[50,50],[9,0],[450,450],[70,0],[1000,0],[5,0],[0,2000],[0,3400]]
-    let c
+    const earnings=(team,count)=>scores.slice(0,count).reduce((n,score)=>n+3600-score[1-team],0)
+    let c,lateWallet
     for(const [i,score] of scores.entries()){
       const state=await send({score})
       assert.equal(state.round,i+1)
@@ -117,15 +119,22 @@ async function run(){
         c=await join('迟来的队友',1,{width:800,height:490})
         await waitBreak(c,1,'win')
         assert.equal(await c.textContent('#roundSeconds'),'3')
+        assert.equal((await ledger(c)).balance,16000)
         // Pausing a network client must not hold the server at the boundary.
         await b.tap('#touchPause')
         await b.waitForSelector('[data-action=resume]')
         await send({advance:INTERMISSION-2})
         await waitRound(c,2)
         assert.equal(await c.textContent('#blueWins'),'1 胜')
+        lateWallet=await ledger(c)
+        assert.equal(lateWallet.balance,13000)
+        assert.deepEqual(lateWallet.entries.map(e=>e.kind),['entry','welcome'])
+        assert.equal(lateWallet.entries[0].round,2)
         assert.equal(await b.isVisible('[data-action=resume]'),true)
         await b.tap('[data-action=resume]')
-        await c.close()
+        // Leave before the second settlement, retaining the same player key.
+        await c.reload()
+        await c.waitForSelector('#start:visible')
       }else{
         if(i===7){
           await a.waitForTimeout(470)
@@ -135,8 +144,18 @@ async function run(){
         await send({advance:INTERMISSION})
       }
       await Promise.all([waitRound(a,i+2),waitRound(b,i+2)])
+      if(i===1){
+        await c.click('#start')
+        await waitRound(c,3)
+        assert.deepEqual(await ledger(c),lateWallet,'returning in round 3 must not rebuy gear or receive missed payouts')
+        await c.close()
+      }
       const totals=tally(scores.slice(0,i+1).map(score=>({score,duration:0})))
-      for(const p of [a,b]){
+      for(const [team,p] of [a,b].entries()){
+        const wallet=await ledger(p)
+        assert.equal(wallet.entries.filter(e=>e.amount<0).length,1)
+        assert.equal(wallet.balance,13000+earnings(team,i+1))
+        assert.equal(wallet.entries[0].receipt.spent,i===0?3000:0)
         assert.equal(await p.textContent('#blueWins'),totals.wins[0]+' 胜')
         assert.equal(await p.textContent('#redWins'),totals.wins[1]+' 胜')
       }
@@ -157,6 +176,13 @@ async function run(){
       const {history}=await saved(p)
       assert.equal(history.length,1)
       const r=history[0]
+      const wallet=await ledger(p)
+      assert.equal(wallet.entries.filter(e=>e.amount<0).length,1)
+      assert.equal(wallet.entries.filter(e=>e.kind==='income').length,10)
+      assert.equal(wallet.balance,13000+earnings(team,10))
+      assert.equal(r.money.earned,earnings(team,10))
+      assert.equal(r.money.spent,3000)
+      assert.equal(r.money.balance,wallet.balance)
       assert.deepEqual([r.wins,r.losses,r.draws],team?[3,5,2]:[5,3,2])
       assert.equal(r.roundCount,10)
       if(!team)assert.equal(r.damage,1200)
@@ -179,6 +205,9 @@ async function run(){
     // rounds, without replacing that guest's saved local two-round setting.
     await click(b,'again')
     await waitRound(b,1)
+    const replay=await ledger(b)
+    assert.equal(replay.entries.filter(e=>e.kind==='entry').length,2)
+    assert.equal(replay.balance,13000+earnings(1,10)-3000)
     assert.equal((await saved(b)).roundCount,2)
     assert.equal(await b.textContent('#blueWins'),'0 胜')
     await b.tap('#touchPause')

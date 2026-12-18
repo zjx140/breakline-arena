@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {Match} from '../../src/match.js'
 import {RESPAWN} from '../../src/rules.js'
-import {FLASH_SECONDS} from '../../src/utility.js'
+import {FLASH_SECONDS,DAZE_SECONDS} from '../../src/utility.js'
 
 const room=new Match(1,'harbor',undefined,()=>.3)
 const me=room.join({}),other=room.join({})
@@ -115,8 +115,10 @@ try{
   assert.ok(hit.duck>.1&&hit.gain>0&&hit.gain<.1&&hit.peak<.1)
   const opacity=()=>p.locator('#flashVeil').evaluate(el=>Number(el.style.opacity))
   assert.equal(await opacity(),1)
-  await update(1.5)
-  assert.ok(await opacity()<1,'The whiteout must start clearing before the last 1.5 seconds')
+  await update(DAZE_SECONDS)
+  assert.equal(await opacity(),1)
+  await update(DAZE_SECONDS-.5)
+  assert.ok(await opacity()<1,'The whiteout must start clearing during the four seconds of daze')
   await update(FLASH_SECONDS,flash)
   const repeat=await mix('strong')
   assert.equal(repeat.starts,1)

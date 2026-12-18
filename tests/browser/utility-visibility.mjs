@@ -1,7 +1,7 @@
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {Match,STEP} from '../../src/match.js'
-import {launch,advanceEffects,SMOKE_SECONDS,FLIGHT_SECONDS} from '../../src/utility.js'
+import {launch,advanceEffects,SMOKE_SECONDS,FLASH_SECONDS,FLIGHT_SECONDS} from '../../src/utility.js'
 
 // Drive the actual client with room snapshots so the opponent stays on
 // the same pixel while the test checks WebGL output, labels and radar.
@@ -70,7 +70,7 @@ try{
   // A second effect can be active as the player encounters existing fog.
   // The daze compositing pass must retain the smoke from the first pass.
   await p.emulateMedia({reducedMotion:'no-preference'})
-  me.blind=.88
+  me.blind=2.8
   await update(1)
   const both=await inspect()
   assert.ok(!both.red&&both.contrast<clear.contrast*.65)
@@ -89,7 +89,7 @@ try{
   assert.equal(color,'rgb(65, 85, 114)')
   assert.ok(!(await inspect()).red)
   await label.waitFor({state:'hidden'})
-  await update(170)
+  await update(Math.ceil(FLASH_SECONDS/STEP))
   assert.ok((await inspect()).red)
   await label.waitFor({state:'visible'})
   assert.equal(await p.isVisible('#flashVeil'),false)

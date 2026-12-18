@@ -5,9 +5,9 @@ import {buildTravel} from './travel.js'
 import {getMap} from './maps.js'
 import {chart,drawSupplies} from './chart.js'
 import {PickupView} from './pickup-view.js'
-import {UtilityView,DazePass} from './utility-view.js'
+import {UtilityView,DazePass,flashFrame} from './utility-view.js'
 import {ShotView} from './shot-view.js'
-import {smokeBetween,flashVision} from './utility.js'
+import {smokeBetween,flashAim} from './utility.js'
 import {planFall} from './fall.js'
 export {planFall}
 import {createActor, createViewModel} from './models.js'
@@ -87,6 +87,13 @@ export class View {
     this.pickups=new PickupView(this.scene)
     this.trails=new ShotView(this.scene)
     for(const {a} of this.actors)this.scene.add(a)
+    // These materials are normally invisible until the very first shot.
+    // Compile both the fogged world and the first-person muzzle in advance.
+    const muzzle=this.actors[0].a.userData.muzzle
+    this.renderer.compile(muzzle,this.viewCamera,this.view)
+    this.renderer.compile(muzzle,this.camera,this.scene)
+    this.renderer.compile(this.trails.root,this.camera,this.scene)
+    this.effects.blasts.warm(this.renderer,this.scene)
     this.level=next
   }
   resize(settings){
@@ -115,19 +122,23 @@ export class View {
     }
   }
   shot(p,event,self,stamp,restore=false){
+    // A pulse has its own in-flight mesh. Its slot is already empty in
+    // the firing snapshot, so it must never light up the next gun.
+    if(event.weapon==='orb')return
     if(!restore){
       const actor=this.actors[p.id]
       actor.flash=1
       actor.flashTime=stamp
       actor.flashSeat=p.seat
       actor.flashLife=p.life
+      actor.flashWeapon=event.weapon
       if(self)this.kick=event.kick
     }
     if(!event.paths)return
     const origin=event.origin?new T.Vector3().fromArray(event.origin):new T.Vector3(p.x,p.y+1.58,p.z)
     this.trails.shot(origin,event.paths,event.team??p.team,stamp,event.seq)
   }
-  draw(state,me,dt,yaw,pitch) {
+  draw(state,me,dt,yaw,pitch,throwMode=null) {
     const roomTime=state.frame?state.tick*STEP:undefined
     const t=this.elapsed=roomTime??this.elapsed+dt
     const camera=this.camera, w=current(me)
@@ -152,9 +163,10 @@ export class View {
     const labels=[]
     for(const p of state.players) {
       const obj=this.actors[p.id],{a,label}=obj
+      const held=current(p)
       label.hidden=true
       if(obj.seat!==p.seat){obj.fall=null;obj.seat=p.seat}
-      if(obj.flashSeat!==p.seat||obj.flashLife!==p.life)obj.flash=0
+      if(obj.flashSeat!==p.seat||obj.flashLife!==p.life||obj.flashWeapon!==held.id)obj.flash=0
       else if(obj.flashTime!==undefined)obj.flash=t<obj.flashTime?0:Math.max(0,1-15*(t-obj.flashTime))
       const dead=p.hp<=0, age=dead?RESPAWN-p.spawnIn:-1
       if(!dead)obj.fall=null
@@ -177,7 +189,10 @@ export class View {
         a.rotation.y=p.yaw+p.recoilX
       }
       obj.life=p.life
-      a.userData.update({time:t+p.id,moving:p.moving,pitch:aimedPitch(p),kind:current(p).kind,itemId:current(p).id,mods:modsOf(p),
+      const sight=flashAim(p,0,aimedPitch(p))
+      a.userData.update({time:t+p.id,moving:p.moving,pitch:sight.pitch,aimYaw:sight.yaw,aim:p.aim,
+        kind:held.kind,itemId:held.id,mods:modsOf(p),
+        reload:!dead&&p.reload?1-p.reload/held.load:0,
         armorTier:p.armorTier,climbing:!dead&&p.climbing?p.y:0,
         flash:obj.flash,airborne,fall:age,side:obj.fall?.side})
       obj.flash=Math.max(0,obj.flash-15*dt)
@@ -200,7 +215,9 @@ export class View {
       label.style.transform='translate('+x+'px,'+y+'px) translate(-50%,-100%)'
     }
     const r=this.renderer
-    const vision=flashVision(me,this.motion.matches)
+    const vision=flashFrame(me,this.motion.matches,camera,innerHeight)
+    const preview=throwMode&&w.limited&&me.hp>0?{mode:throwMode,yaw,pitch}:null
+    vision.throwRange=this.effects.aim(this.level,me,w.id,preview,camera)
     this.effects.render(r,this.scene,camera,state,this.level)
     const zoom=me.hp>0&&w.kind==='sniper'&&this.aim>.82
     $('zoom').hidden=!zoom

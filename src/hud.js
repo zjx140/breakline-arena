@@ -1,6 +1,6 @@
 import {$,esc,clock,fx} from './settings.js'
 import {gearList,weapons,equipment,current,modsOf,modules,modeOf,modeName,coreOf,cores,damageText,hasSlot,EMPTY_SLOT} from './gear.js'
-import {inSmoke,SMOKE_SECONDS,FLASH_SECONDS} from './utility.js'
+import {inSmoke,SMOKE_SECONDS,FULL_WHITE_SECONDS,DAZE_SECONDS,throwModes} from './utility.js'
 import {nearby,needsAmmo,slotOf,modIssue} from './supplies.js'
 import {Reticle} from './reticle.js'
 import {board, lobby} from './menu.js'
@@ -70,9 +70,12 @@ function updateVision(state,p,vision){
   status.hidden=!blind&&!fog
   if(!status.hidden){
     status.classList.toggle('blind',blind)
-    if(blind)status.style.setProperty('--left',vision.time/FLASH_SECONDS)
-    const label=vision.time>1.16?'视野干扰':'眩晕中'
-    set('visionStatus',blind?label+'　'+(Math.ceil(vision.time*10)/10).toFixed(1)+' 秒':'烟幕中')
+    if(blind){
+      const white=vision.time>DAZE_SECONDS+1e-9
+      const left=white?vision.time-DAZE_SECONDS:vision.time
+      status.style.setProperty('--left',left/(white?FULL_WHITE_SECONDS:DAZE_SECONDS))
+      set('visionStatus',(white?'闪光致盲':'眩晕中')+'　'+(Math.ceil(left*10-1e-8)/10).toFixed(1)+' 秒')
+    }else set('visionStatus','烟幕中')
   }
   let smoke=0,flash=0
   for(const item of state.loot){
@@ -87,7 +90,8 @@ export function resetHud(){
   inventoryTime=0
   $('supplyPanel').hidden=true
   $('visionStatus').hidden=$('flashVeil').hidden=true
-  reticle??=new Reticle($('target'))
+  $('throwGuide').hidden=true
+  reticle??=new Reticle($('target'),$('zoom'))
   reticle.reset()
   resetAlert()
   resetStreaks()
@@ -95,6 +99,7 @@ export function resetHud(){
   $('feed').innerHTML=''
   $('notice').textContent=''
   $('respawn').hidden=true
+  $('respawnShop').hidden=true
   $('scores').hidden=true
 }
 export function onEvent(event,state,me,view){
@@ -106,7 +111,7 @@ export function onEvent(event,state,me,view){
   const same=(event.seat===undefined||event.seat===from.seat)&&(event.life===undefined||event.life===from.life)
   const mine=event.id===me.id&&same
   if(event.type==='throw'){
-    if(mine){inventoryNotice('已投出 '+equipment[event.weapon].name);fx('toss')}
+    if(mine){inventoryNotice('已投出 '+equipment[event.weapon].name+(event.mode?' · '+throwModes[event.mode].label:''));fx('toss')}
     return
   }
   if(event.type==='effect'){
@@ -147,7 +152,7 @@ export function onEvent(event,state,me,view){
     if(feed.length>5)feed.shift().line.remove()
   }
 }
-export function hud(state,p,dt,tab,age,touch,vision){
+export function hud(state,p,dt,tab,age,touch,vision,throwMode=null){
   const w=current(p)
   const mods=modsOf(p,w)
   for(const f of feed)f.ttl-=dt
@@ -158,13 +163,24 @@ export function hud(state,p,dt,tab,age,touch,vision){
   $('impact').hidden=(impact-=dt)<=0||p.hp<=0
   $('impact').style.opacity=Math.min(1,Math.max(0,impact*5))
   $('notice').hidden=(notice-=dt)<0||p.hp<=0
-  reticle.update(p,dt,!$('zoom').hidden)
+  reticle.update(p,dt,!$('zoom').hidden,vision)
   set('blue',state.score[0]);set('red',state.score[1]);set('time',clock(state.time))
   for(const [i,id] of ['blue','red'].entries())$(id).style.setProperty('--fraction',state.score[i]/TEAM_POINTS)
   set('hp',p.hp);set('ammo',p.slot===EMPTY_SLOT?'—':p.slot===2?'∞':p.ammo[p.slot])
   set('reserve',p.slot>=2?'':' / '+p.reserve[p.slot]);set('weapon',w.name)
-  set('itemDamage',w.limited?(touch?'点按投掷':'左键投掷'):'伤害 '+damageText(w,mods))
+  const guide=$('throwGuide')
+  guide.hidden=!w.limited||p.hp<=0||!!vision.time||tab
+  if(!guide.hidden){
+    const chosen=throwModes[throwMode]
+    guide.style.setProperty('--throw-tone',w.color)
+    set('throwLabel',chosen?chosen.label:w.name)
+    $('throwBars').hidden=!chosen
+    if(chosen)$('throwBars').dataset.power=chosen.bars
+    set('throwHint',chosen?'约 '+vision.throwRange.toFixed(1)+' 米 · 松开投掷':touch?'长按调整方向 · 双键中投':'左键远投 · 右键近抛 · 双键中投')
+  }
+  set('itemDamage',w.limited?'按住预览 · 松开投掷':'伤害 '+damageText(w,mods))
   set('fire',w.limited?'投掷':'射击')
+  set('aim',w.limited?'近抛':'瞄准')
   $('itemDamage').hidden=p.slot===EMPTY_SLOT
   $('itemDamage').className=coreOf(mods)
   $('gearLine').hidden=!w.mode
@@ -202,8 +218,9 @@ export function hud(state,p,dt,tab,age,touch,vision){
   $('routeHint').classList.toggle('sublevel',p.y<-.23)
   set('routeHint',route)
   $('respawn').hidden=p.hp>0
+  $('respawnShop').hidden=p.hp>0||!touch||state.finished
   if(p.hp<=0){
-    $('respawn').innerHTML='被 '+esc(killer)+' 击败<strong>'+Math.ceil(p.spawnIn)+' 秒后复活</strong>'+(touch?'':'按 B 更改配装')
+    $('respawn').innerHTML=(killer?'被 '+esc(killer)+' 击败':'已阵亡')+'<strong>'+Math.max(1,Math.ceil(p.spawnIn-1e-9))+' 秒后复活</strong>'+(touch?'':'按 B 换装 · 新购 8 折')
   }
   const slots=gearList(p).map((k,i)=>{
     const full=hasSlot(p,i)

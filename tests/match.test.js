@@ -64,12 +64,17 @@ test('reload is interrupted by slot change, and completed reload conserves ammo'
   assert.equal(p.ammo[0],30)
   assert.equal(p.reserve[0],89)
 })
-test('pulse only consumes one charge and goes back to slot one',()=>{
-  const {p,q,tick}=setup()
+test('pulse consumes one charge, goes back to slot one and deals damage only on arrival',()=>{
+  const {p,q,tick,match}=setup()
   tick(14,{slot:3})
   tick(1,{slot:3,fire:true})
   assert.equal(p.ammo[3],0)
   assert.equal(p.slot,0)
+  assert.equal(q.hp,100)
+  assert.equal(q.armor,DEFAULT_ARMOR)
+  assert.equal(match.pulses.length,1)
+  tick(Math.ceil(match.pulses[0].travel/STEP))
+  assert.equal(match.explosions[0].kind,'orb')
   assert.ok(q.hp<100)
 })
 test('target and timeout both stop simulation',()=>{

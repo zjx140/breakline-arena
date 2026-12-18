@@ -3,12 +3,14 @@
 import {build} from 'esbuild'
 import {readFile,writeFile} from 'node:fs/promises'
 
-const [css,streak,results,roundCSS,bundle]=await Promise.all([
-  ...['game','streak','results','rounds'].map(id=>readFile('src/'+id+'.css','utf8')),
+const [css,streak,results,roundCSS,economyCSS,bundle]=await Promise.all([
+  ...['game','streak','results','rounds','economy'].map(id=>readFile('src/'+id+'.css','utf8')),
   build({bundle:true,write:false,minify:true,format:'iife',target:'es2020',loader:{'.webp':'dataurl'},
     stdin:{resolveDir:process.cwd(),contents:`
       import {resultSummary,roundRecord,results as labels} from './src/results.js'
       import {tally,ROUND_SECONDS} from './src/rounds.js'
+      import {STARTING_GOLD,teamIncome,quote} from './src/economy.js'
+      import {moneyReport} from './src/economy-ui.js'
       import {clock} from './src/settings.js'
       import {board} from './src/menu.js'
       import {createResultAudio} from './src/result-audio.js'
@@ -39,9 +41,12 @@ const [css,streak,results,roundCSS,bundle]=await Promise.all([
         })
         const state={score:rounds.at(-1).score,players,rounds,roundCount:rounds.length}
         const stats=multi?tally(rounds):null
+        const earned=rounds.reduce((sum,r)=>sum+teamIncome(r.score)[me.team],0)
+        const spent=quote({}).total
+        const report=moneyReport({earned,spent,balance:STARTING_GOLD+earned-spent})
         demo.dataset.outcome=outcome
         body.innerHTML=resultSummary(state,me,outcome,labels[outcome],'白昼港',map,clock(stats?.elapsed??ROUND_SECONDS),stats)+
-          '<div class="result-details">'+roundRecord(state,me,stats,clock)+'<div class="boards">'+board(state,me,true)+'</div></div>'+
+          '<div class="result-details">'+report+roundRecord(state,me,stats,clock)+'<div class="boards">'+board(state,me,true)+'</div></div>'+
           '<div class="demo-note"><small>示例战绩 · 点击结果试听</small><button data-switch>'+ (multi?'查看单局':'查看 10 局') +'</button></div>'+
           '<div class="row result-actions">'+Object.entries(labels).map(([id,title])=>
           '<button data-play="'+id+'" class="'+(outcome===id?'primary':'')+'">▶ '+title+'</button>').join('')+'</div>'
@@ -71,7 +76,7 @@ const [css,streak,results,roundCSS,bundle]=await Promise.all([
 const page=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>越界行动 · 对局结算预览</title>
-<style>${css.replace('url(harbor.png)','none')}\n${streak}\n${results}\n${roundCSS}
+<style>${css.replace('url(harbor.png)','none')}\n${streak}\n${results}\n${roundCSS}\n${economyCSS}
 #scenery{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 .demo-note{display:flex;color:#c4d8ec;justify-content:center;align-items:center;margin:0 0 7px;gap:12px}
 .demo-note button{color:var(--ice);min-height:32px;font-size:13px;background:#16364e}

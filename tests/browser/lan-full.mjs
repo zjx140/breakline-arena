@@ -3,18 +3,23 @@ import {once} from 'node:events'
 import {createServer} from 'node:net'
 import {spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {mkdir,writeFile} from 'node:fs/promises'
+import {mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises'
+import {join as pathFor,resolve} from 'node:path'
+import {walletId} from '../../src/room-wallet.js'
 import assert from 'node:assert/strict'
+import {TEAM_POINTS} from '../../src/rules.js'
+import {STARTING_GOLD,quote} from '../../src/economy.js'
 
 // Optional real-time soak. No simulation fixtures, shortened timer or
 // client hooks into game state. Hash whole WebSocket broadcasts on receipt.
 await mkdir('.qa',{recursive:true})
+const walletDir=await mkdtemp(resolve('.qa/live-accounts-'))
 const probe=createServer()
 probe.listen(0,'127.0.0.1')
 await once(probe,'listening')
 const {port}=probe.address()
 await new Promise(resolve=>probe.close(resolve))
-const server=spawn(process.execPath,['server.mjs'],{windowsHide:true,env:{...process.env,PORT:String(port)}})
+const server=spawn(process.execPath,['server.mjs'],{windowsHide:true,env:{...process.env,PORT:String(port),BREAKLINE_WALLET_DIR:walletDir}})
 const stopped=once(server,'exit')
 const errors=[],clients=[]
 let browser
@@ -46,7 +51,7 @@ try{
       if(!client.id&&frame.frame%900===0)console.log('Frame',frame.frame,frame.score,'remaining',Math.ceil(frame.time),'s')
     }))
     await page.addInitScript(delay=>{
-      localStorage.setItem('breakline-v1',JSON.stringify({quality:0,music:false,muted:true}))
+      if(!localStorage.getItem('breakline-v1'))localStorage.setItem('breakline-v1',JSON.stringify({quality:0,music:false,muted:true}))
       if(!delay)return
       // Inject an ordered, variable one-way delay into one client's
       // delivery path. Raw packets still travel over the real loopback WS.
@@ -111,8 +116,29 @@ try{
     const history=await p.evaluate(()=>JSON.parse(localStorage.getItem('breakline-v1')).history)
     assert.equal(history.length,1)
     for(const k of ['kills','damage','deaths','bestStreak','bonusPoints'])assert.equal(history[0][k],me[k])
+    const earned=TEAM_POINTS-score[1-me.team],spent=quote({}).total
+    const wallet=await p.evaluate(()=>JSON.parse(localStorage.getItem('breakline-room-coins-v1')))
+    assert.equal(me.earned,earned)
+    assert.equal(history[0].money.earned,earned)
+    assert.equal(history[0].money.spent,spent)
+    assert.equal(wallet.balance,STARTING_GOLD+earned-spent)
+    const key=await p.evaluate(()=>JSON.parse(localStorage.getItem('breakline-player-v1')))
+    const stored=JSON.parse(await readFile(pathFor(walletDir,walletId(key)+'.json'),'utf8'))
+    assert.deepEqual(stored,wallet)
+    assert.equal(stored.entries[0].amount,earned)
+    assert.equal(stored.entries[0].receipt.opening,STARTING_GOLD)
+    assert.equal(stored.entries[0].receipt.balance,stored.balance)
+    assert.deepEqual(wallet.entries.map(e=>e.kind),['income','entry','welcome'])
+    assert.ok(players.filter(q=>q.team===me.team).every(q=>q.earned===earned))
+    console.log('Verified payout',client.id,{earned,spent,balance:wallet.balance})
     assert.ok(client.positions.size>2)
     await p.screenshot({path:'.qa/live-end-'+client.id+'.jpg',quality:92,animations:'disabled'})
+    await p.click('[data-action=home]')
+    assert.equal(await p.textContent('#coins'),stored.balance.toLocaleString('zh-CN'))
+    await p.reload()
+    await p.waitForSelector('#wallet:visible')
+    assert.equal(await p.textContent('#modeTitle'),'局域网对战')
+    assert.equal(await p.textContent('#coins'),stored.balance.toLocaleString('zh-CN'))
   }))
   const from=Math.max(...clients.map(c=>c.first))+1,end=clients[0].last.frame
   let aligned=0

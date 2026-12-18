@@ -1,30 +1,55 @@
 import {HALF_X,HALF_Z} from './level.js'
 import {clearView} from './terrain.js'
+import {STEP} from './rules.js'
 import {advanceBall,BALL_RADIUS,GRAVITY} from './bounce.js'
 
 // Only game coordinates and the authoritative match clock enter the effects.
 // Their lifetime is independent of the owner's connection and respawns.
-export const SMOKE_SECONDS=8, FLASH_SECONDS=2.4, BURST_SECONDS=.46
+export const SMOKE_SECONDS=8, BURST_SECONDS=.46
+export const FULL_WHITE_SECONDS=2, DAZE_SECONDS=4
+export const FLASH_SECONDS=FULL_WHITE_SECONDS+DAZE_SECONDS
 export const EXPLOSION_SECONDS={flash:BURST_SECONDS,smoke:.64,orb:.45}
 export const FLIGHT_SECONDS={smoke:1.43,flash:1.05}
-export const FULL_WHITE_SECONDS=.70
-const fadeStart=FLASH_SECONDS-FULL_WHITE_SECONDS
+// Only the mode is chosen by the player. The room supplies the speeds,
+// release point, gravity, collisions and fuse for every throw.
+export const throwModes={
+  far:{label:'远投',speed:9,lift:3.2,bars:3},
+  mid:{label:'中投',speed:6.3,lift:2,bars:2},
+  near:{label:'近抛',speed:3.6,lift:.85,bars:1}
+}
 export const SMOKE_RADIUS=3.5, HEIGHT_RATIO=.62
 const clamp01=v=>Math.max(0,Math.min(1,v))
 function smooth(t){
   const u=clamp01(t)
   return u*u*(3-2*u)
 }
-// Both phases follow the same remaining match time, including repeated
-// flashes and late room snapshots. No independent animation outlives a hit.
+// The same remaining time drives vision, aim and audio. Short exposures
+// enter partway through the effect, without restarting a second timer.
+const recovery=time=>smooth(time/2.55)
 export function flashVision(p,reduced=false){
   const time=p.hp>0?p.blind||0:0
-  const recovery=smooth(time/.83)
+  const elapsed=DAZE_SECONDS-time
   return {
     time,
-    opacity:reduced?clamp01(time/.83):.29*recovery+.71*smooth((time-.80)/(fadeStart-.80)),
-    daze:reduced?0:recovery*(1-smooth((time-.96)/(fadeStart-.96)))
+    opacity:reduced?clamp01(time/DAZE_SECONDS):.23*smooth(time/3.4)+.77*(1-smooth(elapsed/.95)),
+    daze:reduced?0:recovery(time)*smooth(elapsed/.65)
   }
+}
+
+// Slopes in the camera's right/up plane. Both the host and the sight
+// sample the same continuous path, independent of frame rate and zoom.
+export function flashSway(time){
+  const strength=recovery(time)
+  return {
+    right:strength*(.029*Math.sin(7.3*time)+.009*Math.sin(11.7*time+.5)),
+    up:strength*(.018*Math.cos(8.6*time+.4)+.006*Math.sin(13.1*time))
+  }
+}
+export function flashAim(p,yaw=p.yaw,pitch=p.pitch){
+  if(!(p.hp>0&&p.blind>0))return {yaw,pitch}
+  const {right,up}=flashSway(p.blind)
+  const c=Math.cos(pitch),s=Math.sin(pitch),forward=c-up*s
+  return {yaw:yaw-Math.atan2(right,forward),pitch:Math.atan2(s+up*c,Math.hypot(forward,right))}
 }
 export function cloudRadius(c){
   const t=clamp01(Math.min(.13+c.age/.62,(SMOKE_SECONDS-c.age)/1.3))
@@ -82,13 +107,35 @@ export function smokeBetween(clouds,x,y,z,X,Y,Z){
   return false
 }
 
-export function launch(match,p,kind){
-  const flat=9*Math.cos(p.pitch)
-  const ball={id:match.nextEffect++,kind,owner:p.id,seat:p.seat,life:p.life,tick:match.tickNumber,age:0,bounces:0,x:p.x,y:p.y+1.48,z:p.z,
-    dx:-Math.sin(p.yaw)*flat,dy:3.2+9*Math.sin(p.pitch),dz:-Math.cos(p.yaw)*flat,trail:[],rotation:[0,0,0,1]}
+function thrownBall(p,kind,request){
+  const mode=request?.mode??'far'
+  const {speed,lift}=throwModes[mode]
+  const {yaw,pitch}=flashAim(p,request?.yaw,request?.pitch)
+  const flat=speed*Math.cos(pitch)
+  return {kind,mode,owner:p.id,seat:p.seat,life:p.life,age:0,bounces:0,x:p.x,y:p.y+1.48,z:p.z,
+    dx:-Math.sin(yaw)*flat,dy:lift+speed*Math.sin(pitch),dz:-Math.cos(yaw)*flat}
+}
+export function launch(match,p,kind,request){
+  const ball={...thrownBall(p,kind,request),id:match.nextEffect++,tick:match.tickNumber,trail:[],rotation:[0,0,0,1]}
   rememberFlight(ball,0)
   match.projectiles.push(ball)
-  match.emit({type:'throw',id:p.id,weapon:kind,projectile:ball.id,origin:[ball.x,ball.y,ball.z]})
+  match.emit({type:'throw',id:p.id,weapon:kind,mode:ball.mode,projectile:ball.id,origin:[ball.x,ball.y,ball.z]})
+}
+
+// A private preview runs the same bounce solver on a copy. It cannot
+// consume stock, allocate a live projectile ID or emit a room sound.
+export function previewThrow(level,p,kind,request){
+  const ball=thrownBall(p,kind,request)
+  const point=()=>({x:ball.x,y:ball.y,z:ball.z,age:ball.age})
+  const points=[point()]
+  const contacts=[]
+  const preview={level,emit(hit){points.push(hit);contacts.push(hit)}}
+  const until=FLIGHT_SECONDS[kind]
+  while(ball.age<until-1e-8){
+    advanceBall(preview,ball,Math.min(STEP,until-ball.age))
+    points.push(point())
+  }
+  return {points,contacts,end:points.at(-1)}
 }
 
 // Retain the last fraction of the host's path, including the exact turn at
@@ -121,21 +168,23 @@ export function flightPosition(trail,age){
 
 function explode(match,ball){
   const {id,kind,owner,seat,life,x,y,z,age,lastBounce}=ball
-  // A network interval may straddle a bounce and detonation. Supply the
-  // last turn and exact endpoint, without retaining the entire flight.
+  // Keep the last few host samples through detonation. Rolling friction
+  // cannot be reconstructed by an airborne arc from the last packet alone.
   const contact=lastBounce&&age-lastBounce.age<.08?lastBounce:undefined
-  match.explosions.push({id,kind,owner,seat,life,x,y,z,age:0,tick:match.tickNumber,endAge:age,contact})
-  match.emit({type:'effect',id:owner,seat,life,projectile:id,weapon:kind,x,y,z})
+  const endTrail=ball.trail?.slice(-7,-1)
+  match.explosions.push({id,kind,mode:ball.mode,owner,seat,life,x,y,z,age:0,tick:match.tickNumber,endAge:age,
+    contact,endTrail,endRotation:ball.rotation})
+  match.emit({type:'effect',id:owner,seat,life,projectile:id,weapon:kind,mode:ball.mode,x,y,z})
 }
 
-// The pulse keeps its existing immediate game result. Its travelling light
-// and terminal wave are replicated presentation, with no second hit.
-export function launchPulse(match,p,origin,end){
+// Only the endpoint is fixed at launch. Occupants are tested at detonation.
+export const PULSE_RADIUS=5
+export function launchPulse(match,p,origin,end,damage){
   const [x,y,z]=origin
   const distance=Math.hypot(end[0]-x,end[1]-y,end[2]-z)
   const id=match.nextEffect++
   const travel=Math.min(.24,.08+distance*.009)
-  match.pulses.push({id,kind:'orb',owner:p.id,team:p.team,seat:p.seat,life:p.life,
+  match.pulses.push({id,kind:'orb',owner:p.id,ownerName:p.name,damage,team:p.team,seat:p.seat,life:p.life,
     tick:match.tickNumber,origin,end,travel,age:0,x,y,z})
   return id
 }
@@ -146,14 +195,16 @@ export function pulsePosition({origin,end,travel},age){
   return {x:origin[0]+(end[0]-origin[0])*t,y:origin[1]+(end[1]-origin[1])*t,z:origin[2]+(end[2]-origin[2])*t}
 }
 
-export function finishPulses(match,dt=Infinity){
-  for(let i=match.pulses.length-1;i>=0;i--){
+export function advancePulses(match,dt){
+  for(let i=0;i<match.pulses.length;){
     const p=match.pulses[i]
+    if(p.tick===match.tickNumber){i++;continue}
     p.age=Math.min(p.travel,p.age+dt)
     Object.assign(p,pulsePosition(p,p.age))
-    if(p.age<p.travel)continue
+    if(p.age<p.travel){i++;continue}
     match.pulses.splice(i,1)
     explode(match,p)
+    if(!match.score.includes(0))match.pulseHit(p)
   }
 }
 
@@ -181,17 +232,19 @@ function releaseEffect(match,ball){
 export function fadeExplosions(items,dt){
   for(let i=items.length-1;i>=0;i--){
     const e=items[i]
-    if((e.age+=dt)>=EXPLOSION_SECONDS[e.kind]-1e-8)items.splice(i,1)
+    e.age+=dt
+    // A room never interpolates across more than four simulation steps.
+    if(e.endTrail&&e.age>=4*STEP)e.endTrail=e.endRotation=undefined
+    if(e.age>=EXPLOSION_SECONDS[e.kind]-1e-8)items.splice(i,1)
   }
 }
 
 export function advanceEffects(match,dt){
-  for(const p of match.players)if(p.blind>0)p.blind=Math.max(0,p.blind-dt)
+  for(const p of match.players)if(p.blind>0)p.blind=p.blind<=dt+1e-9?0:p.blind-dt
   fadeExplosions(match.explosions,dt)
   for(let i=match.clouds.length-1;i>=0;i--){
     if((match.clouds[i].age+=dt)>=SMOKE_SECONDS-1e-8)match.clouds.splice(i,1)
   }
-  finishPulses(match,dt)
   for(let i=match.projectiles.length-1;i>=0;i--){
     const ball=match.projectiles[i]
     const duration=FLIGHT_SECONDS[ball.kind]

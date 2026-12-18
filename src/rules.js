@@ -1,4 +1,5 @@
-// Shared scoring policy for the team arena. All quantities are game points.
+// Shared simulation clock for match rules and trajectory previews.
+export const STEP=1/60
 export const TEAM_POINTS=3600
 export const MAX_HP=100, RESPAWN=3, LOW_HP=25
 export const STREAK_START=3, STREAK_CAP=10
