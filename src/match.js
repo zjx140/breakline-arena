@@ -6,12 +6,13 @@ export {cover,clearView} from './terrain.js'
 import {equipment, gearList, current, validateGear, nameOf, modsOf, modeOf, focusScale, recoilScale, cores, coreOf, damageOf, hasSlot, firstSlot, EMPTY_SLOT} from './gear.js'
 import {Supplies,nearby} from './supplies.js'
 import {launch,launchPulse,advanceEffects,advancePulses,fadeExplosions,flashAim,throwModes,PULSE_RADIUS} from './utility.js'
-import {rememberPose,recentAim,recentMotion,maxPoseSpan,readThrowFrame,throwOrigin} from './throw-pose.js'
+import {rememberPose,forgetPose,recentAim,recentMotion,maxPoseSpan,readThrowFrame,throwOrigin} from './throw-pose.js'
 import {reflectionPath} from './ricochet.js'
-import {botInput} from './bots.js'
+import {botInput,forgetBot} from './bots.js'
 import {STEP,TEAM_POINTS,MAX_HP,armorFor,RESPAWN,resolveDamage,bonusSettings,streakBonus,STREAK_CAP,STREAK_START} from './rules.js'
 import {roundCount,ROUND_SECONDS,INTERMISSION} from './rounds.js'
 import {RoundBook,SHOP_SECONDS,teamIncome} from './economy.js'
+import {roundResult,scorecard} from './settlement.js'
 
 export {STEP}
 export const DURATION=ROUND_SECONDS
@@ -60,7 +61,7 @@ function spawn(p,place,spawnTick=0) {
 function actor(id,opts,level,seat=0) {
   const team=+(id>=5)
   const p={id,seat,team,bot:!opts,name:opts?nameOf(opts.name):names[id],kills:0,deaths:0,critical:0,damage:0,bestStreak:0,bonusPoints:0,earned:0,
-    ...validateGear(opts||{primary:presets[id],secondary:'glock',armorTier:botArmor[id%5]})}
+    roundBest:0,...validateGear(opts||{primary:presets[id],secondary:'glock',armorTier:botArmor[id%5]})}
   spawn(p,level.spawns[team][id%5])
   return p
 }
@@ -120,15 +121,14 @@ export class Match {
   static fromSettings({difficulty,mapId,bonusRule,roundCount}){
     return new Match([0,1,2].includes(difficulty)?difficulty:1,mapId,bonusRule,Math.random,roundCount)
   }
-  // A checkpoint must not drain the live event queue like snapshot().
-  // Keep the paid spawn loadout separate from picked up or dropped gear.
+  // Memory-only handover. No sockets, input queue or private account data.
   checkpoint(){
     const {mapId,difficulty,bonusRule,roundCount,round,rounds,time,score,intermission,tickNumber,eventSeq,
       nextEffect,players,projectiles,pulses,clouds,explosions}=this
     const {stations,loot,waiting,nextId}=this.supplies
     return {mapId,difficulty,bonusRule,roundCount,round,rounds,time,score,intermission,tickNumber,eventSeq,
       nextEffect,players,projectiles,pulses,clouds,explosions,supplies:{stations,loot,waiting,nextId},
-      loadouts:players.map(p=>loadouts.get(p))}
+      loadouts:players.map(p=>loadouts.get(p)),opening:this.opening,reports:this.reports}
   }
   static restore(saved){
     const match=Match.fromSettings(saved)
@@ -137,7 +137,7 @@ export class Match {
        saved.round<1||saved.round>match.roundCount||saved.rounds.length>=match.roundCount)
       throw Error('战局存档无效')
     for(const key of ['round','rounds','time','score','intermission','tickNumber','eventSeq','nextEffect',
-      'players','projectiles','pulses','clouds','explosions'])match[key]=saved[key]
+      'players','projectiles','pulses','clouds','explosions','opening','reports'])match[key]=saved[key]
     for(const key of ['stations','loot','waiting','nextId'])match.supplies[key]=saved.supplies[key]
     for(const p of match.players)loadouts.set(p,validateGear(saved.loadouts[p.id]))
     return match
@@ -149,6 +149,7 @@ export class Match {
     this.difficulty=difficulty
     this.roundCount=roundCount(count)
     this.rounds=[]
+    this.reports=[]
     this.finished=false
     this.nextEffect=1
     this.tickNumber=0
@@ -171,13 +172,37 @@ export class Match {
     if(!this.players){
       this.players=Array.from({length:10},(_,id)=>actor(id,null,this.level))
     }else{
-      // WebSocket seats and match-wide stats belong to the same actors.
+      // Peer seats and match-wide stats belong to the same actors.
       // A new life rejects delayed inputs and clears each bot's old plan.
       for(const p of this.players){
         const book=this.books.get(p.id)
         if(book)p.next=book.begin(this.round,loadouts.get(p),p.next)
         spawn(p,this.level.spawns[p.team][p.id%5],this.tickNumber)
       }
+    }
+    for(const p of this.players)p.roundBest=0
+    this.opening=scorecard(this.players)
+  }
+  clearBattlefield(){
+    // Between rounds retain the roster and paid kits, not the combatants'
+    // last positions, pickup ownership, AI targets or in-flight effects.
+    this.inputs={}
+    this.opening=[]
+    this.projectiles=[]
+    this.pulses=[]
+    this.clouds=[]
+    this.explosions=[]
+    this.supplies.loot=[]
+    this.supplies.stations=[]
+    this.supplies.waiting=[]
+    for(const p of this.players){
+      forgetPose(p)
+      forgetBot(p)
+      const {life,next}=p
+      p.next=null
+      spawn(p,this.level.spawns[p.team][p.id%5],this.tickNumber)
+      p.life=life
+      p.next=next
     }
   }
   join(opts,book=new RoundBook()) {
@@ -329,9 +354,10 @@ export class Match {
         this.books.get(p.id)?.settle(this.round,income[p.team],this.finished)
       }
       this.rounds.push({score:this.score.slice(),income,duration:Math.round((DURATION-this.time)*1000)/1000})
+      this.reports.push(roundResult(this))
       if(!this.finished){
         this.intermission=INTERMISSION
-        this.inputs={}
+        this.clearBattlefield()
       }
     }
   }
@@ -499,6 +525,7 @@ export class Match {
           if(p.hp>0){
             p.streak=Math.min(STREAK_CAP,p.streak+1)
             p.bestStreak=Math.max(p.bestStreak,p.streak)
+            p.roundBest=Math.max(p.roundBest,p.streak)
             bonus=Math.min(this.score[q.team]-loss,streakBonus(p.streak,this.bonusRule))
             p.bonusPoints+=bonus
           }

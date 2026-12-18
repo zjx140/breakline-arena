@@ -41,7 +41,7 @@ if(process.argv.includes('--host')){
       origin:e.origin,impact:e.paths?.some(path=>path[0].surface)}))
     process.send({tick:this.tickNumber,events,players:this.players.map(({x,y,z,team})=>({x,y,z,team}))})
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await run()
 
 // Observe the actual game effects bus after its volume envelope. The
@@ -118,6 +118,7 @@ function instrument(){
         const s=JSON.parse(data)
         if(s.type==='ready')window.seat=s.id
         if(!s.players)return
+        if(s.tick!==window.roomTick)window.audioAtTick=ctx?.currentTime
         window.roomTick=s.tick
         window.bots=s.players.map(p=>p.bot)
         for(const e of s.events)if(e.type==='shot')window.received.push(e.seq)
@@ -131,7 +132,10 @@ function instrument(){
       await new Promise(r=>setTimeout(r,12))
     }
     const last=started.at(-1)
-    while(last&&ctx.currentTime<last.time+last.duration+.02){
+    // Allow gain recovery to finish on the audio clock even when ten
+    // simultaneously rendered views stall the audio thread.
+    const untilAudio=last?last.time+last.duration+.02:(window.audioAtTick??ctx.currentTime)+.06
+    while(ctx.currentTime<untilAudio){
       if(performance.now()>until)throw Error('Audio clock stalled on seat '+window.seat)
       await new Promise(r=>setTimeout(r,15))
     }

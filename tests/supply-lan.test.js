@@ -16,7 +16,7 @@ async function startHost(t){
   await once(probe,'listening')
   const {port}=probe.address()
   await new Promise(resolve=>probe.close(resolve))
-  const host=spawn(process.execPath,['server.mjs'],{
+  const host=spawn(process.execPath,['tests/fixture-host.mjs'],{
     cwd:new URL('../',import.meta.url),env:{...process.env,PORT:String(port)},
     stdio:['ignore','pipe','inherit'],windowsHide:true
   })

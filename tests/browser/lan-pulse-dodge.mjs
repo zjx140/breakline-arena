@@ -47,7 +47,7 @@ if(process.argv.includes('--host')){
     }
     previous=frame
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await main()
 
 // Queue ordered messages on both sides of the live browser socket. Each

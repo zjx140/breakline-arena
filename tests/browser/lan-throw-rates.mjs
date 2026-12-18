@@ -1,3 +1,4 @@
+import {fixtureSource} from '../fixture-page.mjs'
 import assert from 'node:assert/strict'
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
@@ -40,7 +41,7 @@ if(process.argv.includes('--host')){
       if(trace.end){process.send(trace);trace=null}
     }
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await main()
 
 // Every page renders from the actual WebSocket feed on its own wall-clock
@@ -150,7 +151,7 @@ async function main(){
   const seats=full?[0,5,1,6,2,7,3,8,4,9]:[0,5,1]
   const output='.qa/throw-'+(moving?'motion-':'rates-')+'lan'+(full?'-ten':'')+(quick?'-quick':'')+'.json'
   await mkdir('.qa',{recursive:true})
-  const [html,game,wallets]=await Promise.all([readFile('index.html','utf8'),readFile('src/game.js','utf8'),
+  const [html,game,wallets]=await Promise.all([readFile('index.html','utf8'),fixtureSource(),
     mkdtemp(resolve('.qa/throw-rate-host-'))])
   const entry=game+"\nimport {point} from '../tests/throw-rate-fixture.mjs'\nimport {captureGuide} from '../tests/throw-motion.mjs'\nwindow.sampleThrow="+sample.toString()+
     '\nwindow.readyTrial=()=>state?.players[0]?.life'

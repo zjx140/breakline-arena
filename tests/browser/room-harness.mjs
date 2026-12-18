@@ -1,3 +1,4 @@
+import {fixtureSource} from '../fixture-page.mjs'
 import assert from 'node:assert/strict'
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
@@ -10,7 +11,7 @@ import {build} from 'esbuild'
 // only to the test pages so the shipped game exposes no debug controls.
 export async function roomHarness(file,hooks,full,exercise){
   await mkdir('.qa',{recursive:true})
-  const [template,game,wallets]=await Promise.all([readFile('index.html','utf8'),readFile('src/game.js','utf8'),
+  const [template,game,wallets]=await Promise.all([readFile('index.html','utf8'),fixtureSource(),
     mkdtemp(resolve('.qa/observer-wallets-'))])
   const code=await build({stdin:{contents:game+'\n;'+hooks,resolveDir:resolve('src')},bundle:true,
     write:false,format:'iife',target:'es2020',minify:true,loader:{'.webp':'dataurl'}})

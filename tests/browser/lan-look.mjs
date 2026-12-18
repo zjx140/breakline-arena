@@ -43,7 +43,7 @@ if(process.argv.includes('--host')){
     record.poses.push(pose(actor))
     for(const e of this.events)if(e.type==='shot'&&e.tick===this.tickNumber&&e.id===0)record.shots.push(shot(e))
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await main()
 
 // Probe points on the rendered geometry. Do not use the replicated angles

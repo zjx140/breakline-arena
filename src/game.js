@@ -8,6 +8,8 @@ import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
 import {resetStreaks} from './streak.js'
 import {RESPAWN,REJOIN_SECONDS} from './rules.js'
 import {RoomLink} from './room-link.js'
+import {randomId} from './peer-mesh.js'
+import {scorecard} from './settlement.js'
 import {getMap} from './maps.js'
 import {MouseLook} from './look-input.js'
 import {INTERMISSION,tally,outcomeFor} from './rounds.js'
@@ -15,7 +17,7 @@ import {roundBreak} from './results.js'
 import {RoomTimeline} from './lan-sync.js'
 import {throwFrame} from './throw-pose.js'
 import {EXPLOSION_SECONDS,fadeExplosions} from './utility.js'
-import {playerId,cacheRoomWallet,lobbyWallet,refreshWallets,soloBook} from './wallet.js'
+import {playerId,settleFrame,lobbyWallet,refreshWallets,soloBook} from './wallet.js'
 import {budgetGear,quote} from './economy.js'
 import {gold,roundMoney} from './economy-ui.js'
 
@@ -35,6 +37,7 @@ function resetLook(){
 const timeline=new RoomTimeline()
 const pulseFeedback=[]
 let localBook,roomBook,waitingOrder,heldLife,lastBalance,order=0
+let gameId
 function shopContext(inMatch=true){
   const wallet=inMatch?(localBook?.snapshot()??roomBook):null
   const active=!!(inMatch&&state&&!state.intermission&&!state.finished)
@@ -154,9 +157,11 @@ function leave(){
   timeline.reset()
   sim=state=me=null
   localBook=roomBook=waitingOrder=heldLife=null
-  refreshWallets();syncLobby()
   $('game').hidden=true
+  $('peerRole').hidden=true
+  delete $('game').dataset.referee
   $('backdrop').hidden=$('lobby').hidden=false
+  refreshWallets();syncLobby()
   if(hadWallet||$('start').hasAttribute('data-returning'))checkRoomWallet()
   syncMusic()
   $('start').disabled=false
@@ -219,9 +224,9 @@ function start(replay,cheap=false){
     mapId:getMap(replay?.mapId??s.mapId).id,bonusRule:replay?.bonusRule??s.bonusRule,roundCount:replay?.roundCount??s.roundCount}
   if(lobby.mode){
     waiting=true
-    modal('joining','正在加入房间','<p>局域网　·　#'+lobby.room+'</p><button class="plain" data-action="close">取消</button>',{close:leave})
+    modal('joining','正在建立 P2P 直连','<p>局域网　·　#'+lobby.room+'</p><button class="plain" data-action="close">取消</button>',{close:leave})
     const returning=!replay&&$('start').hasAttribute('data-returning')
-    roomLink=new RoomLink({playerKey:playerId(),...config,returning},{
+    roomLink=new RoomLink({playerKey:playerId(),...config,returning,affordable:bill.total<=bank.balance},{
       socket:ws=>{socket=ws},
       receive:data=>receiveRoom(data,replay),
       interrupted:reconnecting,
@@ -230,6 +235,7 @@ function start(replay,cheap=false){
     })
     roomLink.connect()
   }else{
+    gameId=randomId()
     simClock=new MatchClock()
     sim=Match.fromSettings(config)
     state=sim
@@ -256,26 +262,19 @@ function reconnecting(){
   modal('rejoin','正在恢复连接',
     '<div class="rejoin-line" role="status"><strong>房间 #'+lobby.room+'</strong>'+
     '<span>自动重试剩余 <b id="rejoinSeconds">'+REJOIN_SECONDS+'</b> 秒</span></div>'+
-    '<p>其他玩家仍在线时，AI 会暂时接管你的角色。所有人掉线时，战局暂停。</p>'+
-    '<p>如果开服窗口已关闭，请房主在原电脑、原目录重新启动服务，保持地址和端口不变。连接恢复后会自动返回本场。</p>'+
+    '<p>正在连接在线队员。判定玩家掉线时，其他玩家会自动接管战局。</p>'+
+    '<p>请保持页面开启。若所有玩家都关闭了游戏，未结算进度将无法恢复。</p>'+
     '<button class="plain" data-action="home">退出对局</button>',{home:leave},false,false)
 }
 function receiveRoom(data,replay){
   if(data.type==='ready'){
     myId=data.id
     roomLink.resumed=data.resumed
-    roomLink.restored=data.restored
     return
   }
   if(data.type==='funds'){
-    cacheRoomWallet(data.book)
     leave()
     lowFunds(data.cost,data.book.balance,()=>start(replay,true))
-    return
-  }
-  if(data.type==='wallet'){
-    roomBook=data.book
-    cacheRoomWallet(roomBook)
     return
   }
   if(data.type==='gearResult'){
@@ -293,11 +292,20 @@ function receiveRoom(data,replay){
   if(myId===null||!timeline.accept(data,performance.now()))return
   const lastState=state
   state=data
+  if(data.referee!==undefined&&$('game').dataset.referee!==String(data.referee)){
+    $('game').dataset.referee=String(data.referee)
+    $('peerRole').hidden=false
+    $('peerRole').textContent='P2P 直连 · '+(myId===data.referee?'本机判定':'判定玩家 '+data.players[data.referee].name)
+  }
+  gameId=data.gameId
+  if(data.journal&&(!roomBook||roomBook.revision!==data.journal.revision||data.finished)){
+    roomBook=settleFrame(true,gameId,data,data.players[myId],data.journal)
+  }
   const rejoined=waiting&&roomLink.resumed
   if(waiting&&!begin())return
   sync()
   if(data.finished)return end()
-  if(rejoined)toast(roomLink.restored?'房主已恢复战局 · 已返回 #'+lobby.room:'已返回房间 #'+lobby.room+'，继续原队伍的对战')
+  if(rejoined)toast(data.referee===myId?'已接管战局 · 比赛继续':'直连已恢复 · 继续原队伍的对战')
   else if(lastState&&!paused){
     for(const p of data.players){
       const old=lastState.players[p.id]
@@ -368,7 +376,8 @@ function syncRound(){
     // The last broadcast can contain live shots as well as silent history.
     // Play those shots once before showing the intermission.
     presentEvents(true)
-    if(!paused)view.draw(state,me,0,me.yaw,me.pitch)
+    pulseFeedback.length=0
+    view.reset()
     const outcome=outcomeFor(state.score,me.team)
     panel.dataset.result=outcome
     panel.innerHTML=roundBreak(state,me,outcome,roundMoney(shopContext(),state))
@@ -384,6 +393,10 @@ function syncRound(){
 }
 function sync(){
   me=state.players[myId]
+  if(sim&&sim.reports.length&&sim.reports.length!==sim.savedReports){
+    settleFrame(false,gameId,state,me,localBook.snapshot())
+    sim.savedReports=sim.reports.length
+  }
   if(state.roundCount>1)syncRound()
   if(life!==me.life){
     heldLife=null
@@ -452,7 +465,7 @@ function end(){
   const newest=Math.max(...state.players.filter(p=>p.hp<=0).map(p=>p.spawnIn))
   let remaining=1.12-(RESPAWN-newest)
   for(const e of state.explosions||[])remaining=Math.max(remaining,EXPLOSION_SECONDS[e.kind]-e.age)
-  if(lobby.dialog||remaining<=0)return finish(state,me)
+  if(lobby.dialog||remaining<=0)return showResults()
   cancelAnimationFrame(frame)
   last=performance.now()
   function outro(ms){
@@ -466,9 +479,20 @@ function end(){
     hud(state,me,dt,false,10,touch,vision)
     $('respawn').hidden=true
     if(remaining>0)frame=requestAnimationFrame(outro)
-    else finish(state,me)
+    else showResults()
   }
   frame=requestAnimationFrame(outro)
+}
+function showResults(){
+  const {mapId,difficulty,bonusRule,roundCount,rounds,score,time,round}=state
+  const result={mapId,difficulty,bonusRule,roundCount,rounds,score,time,round,
+    players:scorecard(state.players),finished:true,gameId}
+  timeline.reset()
+  view.reset()
+  pulseFeedback.length=0
+  sim=state=me=simClock=waitingOrder=displayedThrow=toss=null
+  finish(result,result.players[myId])
+  localBook=roomBook=null
 }
 function send(data){if(socket?.readyState===1)socket.send(JSON.stringify(data))}
 function input(){
@@ -513,9 +537,7 @@ function run(ms){
         sendTimer=STEP+(sendTimer<0&&sendTimer>-STEP?sendTimer:0)
       }
     }
-    if(state.intermission>INTERMISSION-.75){
-      view.draw(state,me,dt,yaw,pitch)
-    }else if(!state.intermission){
+    if(!state.intermission){
       const shown=timeline.sample(ms)??state
       const player=shown.players[myId]
       while(pulseFeedback.length&&pulseFeedback[0].tick<=shown.tick)onEvent(pulseFeedback.shift(),shown,player,view)

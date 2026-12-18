@@ -1,3 +1,4 @@
+import {fixtureSource} from '../fixture-page.mjs'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {fork} from 'node:child_process'
@@ -22,7 +23,7 @@ if(process.argv.includes('--host')){
     trialStep(this,tick,dt,trial)
     if(trial?.spawn){process.send(trial);trial=null}
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await runTrials()
 
 // Bundled into a test copy only. Sample the real presentation state passed
@@ -154,7 +155,7 @@ async function runTrials(){
   const rates=[30,60,75,90,120,144,165,240]
   const name=lan?'lan':fixed?'fixed':'live'
   await mkdir('.qa',{recursive:true})
-  const [html,game]=await Promise.all([readFile('index.html','utf8'),readFile('src/game.js','utf8')])
+  const [html,game]=await Promise.all([readFile('index.html','utf8'),fixtureSource()])
   const entry=game+"\nimport {arrange,trialStep} from '../tests/browser/combat-fixture.js'\n"+
     'window.measureCombat='+probe.toString()+'\nwindow.actorLife=()=>state?.players[0]?.life'
   const code=await build({stdin:{contents:entry,resolveDir:resolve('src')},bundle:true,write:false,

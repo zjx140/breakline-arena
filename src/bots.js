@@ -5,6 +5,7 @@ import { weapons } from './gear.js';
 import {smokeBetween} from './utility.js'
 
 const brains = new WeakMap();
+export const forgetBot=p=>brains.delete(p)
 const skills = [
   { reaction: .95, error: 3.00, turn: 2.2, rest: 1.61 },
   { reaction: .71, error: 2.52, turn: 3.3, rest: 1.30 },

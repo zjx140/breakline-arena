@@ -31,7 +31,7 @@ if(process.argv.includes('--fixture')){
     for(let n=0;n<42;n++)tick.call(this,dt)
     this.players.forEach((p,i)=>p.bot=flags[i])
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else{
   await run()
 }

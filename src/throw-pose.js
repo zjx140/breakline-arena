@@ -6,6 +6,7 @@ import {FLASH_SECONDS} from './utility.js'
 export const maxPoseSpan=4
 const ageLimit=Math.ceil(.35/STEP),capacity=ageLimit+maxPoseSpan+1
 const history=new WeakMap()
+export const forgetPose=p=>history.delete(p)
 export function rememberPose(p,tick){
   if(p.hp<=0)return
   let frames=history.get(p)

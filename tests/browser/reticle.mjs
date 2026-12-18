@@ -1,3 +1,4 @@
+import {fixturePage} from '../fixture-page.mjs'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
@@ -18,7 +19,7 @@ try{
   page.on('pageerror',e=>{errors.push(e);console.error(e)})
   page.setDefaultTimeout(9000)
   let peer
-  await page.route('http://127.0.0.1/',r=>r.fulfill({path:'index.html',contentType:'text/html; charset=utf-8'}))
+  await page.route('http://127.0.0.1/',async r=>r.fulfill({body:await fixturePage(),contentType:'text/html; charset=utf-8'}))
   await page.routeWebSocket('ws://127.0.0.1/play',socket=>{
     peer=socket
     socket.onMessage(raw=>{

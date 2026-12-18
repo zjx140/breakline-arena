@@ -63,7 +63,7 @@ if(process.argv.includes('--host')){
     this.players.forEach((p,i)=>p.bot=flags[i])
     process.send({tick:this.tickNumber,slot:a.slot,balls:this.projectiles,pulses:this.pulses,blasts:this.explosions,clouds:this.clouds.length})
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await run()
 
 function watch(){

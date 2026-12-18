@@ -1,3 +1,4 @@
+import {fixturePage} from '../fixture-page.mjs'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
@@ -77,7 +78,7 @@ async function run(mobile){
   p.on('console',m=>{if(m.type()==='error'){errors.push(m.text());console.error(m.text())}})
   await p.addInitScript(monitor,volume)
   let peer,seat,rounds=0
-  await p.route('http://127.0.0.1/',r=>r.fulfill({path:'index.html',contentType:'text/html; charset=utf-8'}))
+  await p.route('http://127.0.0.1/',async r=>r.fulfill({body:await fixturePage(),contentType:'text/html; charset=utf-8'}))
   await p.routeWebSocket('ws://127.0.0.1/play',socket=>{
     socket.onMessage(raw=>{
       if(JSON.parse(raw).type!=='join')return

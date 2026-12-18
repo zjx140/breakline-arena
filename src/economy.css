@@ -65,6 +65,12 @@ i.coin,.mod i.coin{
 .gain{color:var(--credit)}
 .expense{color:var(--short)}
 .career-gold,.team-gold{display:block;color:var(--gold);font-size:12px;font-variant-numeric:tabular-nums}
+.result-archive{display:grid;gap:6px;max-height:29vh;overflow:auto;scrollbar-width:thin}
+.result-archive button{margin:0;text-align:left;justify-content:space-between;gap:8px;padding:10px 14px;font-size:14px;flex-wrap:wrap}
+.result-archive button small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.result-archive button b{color:var(--ice);margin-left:auto}
+.report-tabs{flex-wrap:wrap}
+.report-tabs button{flex:1 0 76px;font-size:14px;padding:8px;min-height:40px}
 .team-gold{text-align:right}
 /* Prices share the current round's ownership and discount across both editors. */
 .price{font-size:13px;letter-spacing:0;line-height:1.15;gap:4px}

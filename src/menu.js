@@ -14,7 +14,7 @@ import {getMap,maps} from './maps.js'
 import {chart} from './chart.js'
 import {budgetGear,quote,MIN_KIT,teamIncome} from './economy.js'
 import {gold,priceLabel,priceBar,walletPage,totalMoney,moneyReport} from './economy-ui.js'
-import {walletPending,refreshWallets,reconcileRoomWallet,heldSeconds} from './wallet.js'
+import {walletPending,refreshWallets,checkPresence,heldSeconds,lobbyWallet} from './wallet.js'
 import harborArt from '../assets/maps/harbor.webp'
 import canyonArt from '../assets/maps/canyon.webp'
 import glacierArt from '../assets/maps/glacier.webp'
@@ -61,6 +61,7 @@ export function back(){
   else if(!$('title').nextElementSibling.hidden)closeDialog()
 }
 let holdTimer
+let changedPreference=false
 function startLabel(){
   clearTimeout(holdTimer)
   const seconds=lobby.mode&&heldSeconds(lobby.room)
@@ -76,6 +77,12 @@ function startLabel(){
   }
 }
 export function syncLobby(){
+  if(changedPreference&&$('game').hidden){
+    // Only the explicitly chosen preset is a preference. Never copy
+    // pickups, pending orders or the live combatant into settings.
+    changedPreference=false
+    save()
+  }
   const level=getMap(s.mapId)
   $('mapName').textContent=level.name
   $('chooseMap').style.setProperty('--zone',level.accent)
@@ -99,7 +106,7 @@ export function syncLobby(){
 }
 export async function checkRoomWallet(){
   if(!lobby.mode||$('lobby').hidden)return
-  if(!await reconcileRoomWallet()||!lobby.mode||$('lobby').hidden)return
+  if(!await checkPresence()||!lobby.mode||$('lobby').hidden)return
   syncLobby()
   if(lobby.dialog==='wallet')showWallet()
 }
@@ -175,7 +182,7 @@ function selectMode(){
   }
   function draw(){
     const lan=draft.mode
-    const info=location.protocol==='file:'?'请先双击「启动局域网.cmd」，所有玩家在浏览器打开同一个 LAN 地址，再输入相同房间码。':'首位玩家决定地图、战局数、AI 难度和连杀加成。掉线后保留席位 '+REJOIN_SECONDS+' 秒。关闭页面后请用原浏览器和原地址进入同一房间。'
+    const info=location.protocol==='file:'?'请先双击「启动局域网.cmd」，所有玩家在浏览器打开同一个 LAN 地址，再输入相同房间码。':'P2P 直连。首位玩家选择地图和规则，掉线后自动切换判定玩家。保留原席位 '+REJOIN_SECONDS+' 秒。关闭页面后请用原浏览器和原地址进入同一房间。'
     modal('mode','对战模式',
       group([icon('bot')+'人机对战',icon('lan')+'局域网'],lan,'m')+
       btn('maps',icon('pin')+'对战地图<strong>'+getMap(draft.mapId).name+'</strong>'+icon('right'),'plain mode-map')+
@@ -258,7 +265,7 @@ function help(returnTo=closeDialog){
   modal('help','操作指南',`<div class="keys">${keys.map(([k,v])=>'<div class="entry"><kbd>'+k+'</kbd>'+v+'</div>').join('')}</div>`+
     tip('每场开始时只收一次配装费。换局、复活和换回本场已购物品免费。阵亡时按 B 或点「换装 8 折」，只对新购物品打折。敌方每减少 1 点战力，我方每人各得 1 金币。点大厅金币余额可查看收支。')+
     tip('在「对战模式」选 1–'+MAX_ROUNDS+' 局。多局对战每局间隔 '+INTERMISSION+' 秒，打满后比较胜局数，胜局相同则平局。个人战绩按整场累计。')+
-    tip('局域网意外掉线时，AI 会暂代 '+REJOIN_SECONDS+' 秒，重连后接回当前角色。按 Tab 可查看暂代倒计时。主动退出立即让位。所有人掉线会暂停战局，开服窗口意外关闭时请尽快从原目录重启服务。')+
+    tip('P2P 直连对战由在线玩家判定，判定玩家掉线后自动接管。AI 暂代 '+REJOIN_SECONDS+' 秒，原玩家可返回原队伍。每局结算保存在本机，所有页面关闭后不能恢复未完成的战局。')+
     tip('每局随机投放 3 枚烟雾弹和 3 枚闪光弹，双方共享，不刷新。小地图下方显示场上可捡数量。每种限带 1 枚，按 E 拾取。未用的道具在阵亡或离开时落地。')+
     tip('手持烟雾弹或闪光弹时，左键远投、右键近抛、双键中投。按住并移动鼠标调整方向，圆点标出预计反弹位置，圆环标出预计爆点。松开任一键投出，切换装备可取消。触屏可按住「投掷」或「近抛」拖动瞄准，也可同时按住两键。')+
     tip('两种道具碰墙或落地都会反弹，触点会短暂亮起。撞击声跟随表面材质和碰撞力度变化。闪光弹投出约 1.05 秒后生效，烟雾弹约 1.43 秒后展开。')+
@@ -324,7 +331,9 @@ function confirmGear(inMatch,next){
   const apply=({error}={})=>{
     if(error){toast(error);offer?.draw();return}
     Object.assign(s,next)
-    save();syncLobby()
+    if(inMatch)changedPreference=true
+    else save()
+    syncLobby()
     if(inMatch){
       game.resume()
       toast((ctx.between?'下局开局':'下次复活')+(total?'扣除 '+gold(total)+' 金币':'免费沿用已购装备'))
@@ -466,6 +475,16 @@ export function armory(inMatch=false){
 }
 function career(){
   const logs=s.history
+  const records=[...lobbyWallet(true).results,...lobbyWallet(false).results]
+    .filter(g=>g.rounds?.length).sort((a,b)=>b.rounds.at(-1).date-a.rounds.at(-1).date)
+  const actions={}
+  const archive=records.length?'<h3>本机结算记录</h3><div class="result-archive">'+records.map((g,i)=>{
+    actions['report'+i]=()=>report(g)
+    const date=new Date(g.rounds.at(-1).date).toLocaleString()
+    return btn('report'+i,'<span>'+getMap(g.mapId).name+' · '+(g.mode==='p2p'?'P2P':'人机')+
+      '<small>'+esc(date)+'</small></span><b>'+(g.total?results[g.total.result]+' · 整场':'仅小局')+
+      '　'+g.rounds.length+'/'+g.roundCount+' 局　›</b>','plain')
+  }).join('')+'</div>':''
   const sum=k=>logs.reduce((a,row)=>a+row[k],0)
   const summary=g=>g.roundCount>1?
     esc(g.wins)+' 胜 '+esc(g.losses)+' 负 '+esc(g.draws)+' 平':
@@ -473,16 +492,36 @@ function career(){
   const earnings=g=>g.money?'<small class="career-gold">收入 +'+gold(g.money.earned)+' · 支出 −'+gold(g.money.spent)+
     (g.money.aid?' · 救济 +'+gold(g.money.aid):'')+'</small>':''
   const stats=[['完成对局',logs.length],['获胜',logs.filter(g=>g.result==='胜利').length],['击败',sum('kills')],['K / D',(sum('kills')/Math.max(1,sum('deaths'))).toFixed(2)]]
-  modal('career','生涯战绩','<div class="stats">'+stats.map(([k,v])=>`<div class="stat"><small>${k}</small><b>${v}</b></div>`).join('')+'</div><h3>近期对局 · 本设备最近 50 场</h3>'+
-    (logs.length?'<div class="list">'+logs.map(g=>`<div class="entry match-record"><b class="${g.result==='胜利'?'blue':g.result==='战败'?'red':''}">${esc(g.result)}</b><b>${summary(g)}</b><span>${esc(g.mode)}</span><span>${g.damage==null?'':esc(g.damage)+' 伤害 · '}${esc(g.kills)} 击败 / ${esc(g.deaths)} 阵亡${g.bestStreak==null?'':'<br>最高连杀 '+esc(g.bestStreak)+' · 额外扣分 '+esc(g.bonusPoints)}${earnings(g)}</span><span>${esc(g.date)}</span></div>`).join('')+'</div>':tip('完成一场对战后，这里会显示比分和个人表现。')),{},true)
+  modal('career','生涯战绩','<div class="stats">'+stats.map(([k,v])=>`<div class="stat"><small>${k}</small><b>${v}</b></div>`).join('')+'</div>'+archive+'<h3>近期对局 · 本设备最近 50 场</h3>'+
+    (logs.length?'<div class="list">'+logs.map(g=>`<div class="entry match-record"><b class="${g.result==='胜利'?'blue':g.result==='战败'?'red':''}">${esc(g.result)}</b><b>${summary(g)}</b><span>${esc(g.mode)}</span><span>${g.damage==null?'':esc(g.damage)+' 伤害 · '}${esc(g.kills)} 击败 / ${esc(g.deaths)} 阵亡${g.bestStreak==null?'':'<br>最高连杀 '+esc(g.bestStreak)+' · 额外扣分 '+esc(g.bonusPoints)}${earnings(g)}</span><span>${esc(g.date)}</span></div>`).join('')+'</div>':tip('完成一场对战后，这里会显示比分和个人表现。')),actions,true)
+}
+function report(record,active=record.total??record.rounds.at(-1)){
+  const actions={close:career}
+  const tab=(key,name,row)=>{
+    actions[key]=()=>report(record,row)
+    return btn(key,name,row===active?'selected':'')
+  }
+  const team=active.team
+  const final=active===record.total
+  const score=final?active.wins:active.score
+  const tabs=record.rounds.map(r=>tab('result'+r.round,'第 '+r.round+' 局',r)).join('')+
+    (record.total?tab('total','整场结算',record.total):'')
+  const me=active.players[active.me]
+  const heading=(final?'胜局':'剩余战力')+'　'+score[team]+' : '+score[1-team]+
+    '　·　'+clock(final?active.elapsed:active.duration)
+  modal('report',getMap(record.mapId).name+' · '+results[outcomeFor(score,team)],
+    '<div class="row report-tabs">'+tabs+'</div><h3>'+heading+'</h3>'+
+    '<p>个人伤害 '+me.damage+'　·　暴击击败 '+me.critical+'　·　最高连杀 '+me.bestStreak+'</p>'+
+    moneyReport(active.money)+'<div class="boards">'+board({...active,bonusRule:record.bonusRule},me,true)+'</div>'+
+    btn('close','返回生涯战绩','plain'),actions,true)
 }
 export function board(state,me,final=false){
-  const stats=state.roundCount>1?tally(state.rounds):null
+  const stats=state.wins?state:state.roundCount>1?tally(state.rounds):null
   const payout=teamIncome(state.score)
-  const label=p=>p.takeover?'AI 暂代 · '+p.takeover+' 秒':p.bot?'AI':p===me?'我':''
+  const label=p=>p.takeover?'AI 暂代 · '+p.takeover+' 秒':p.standIn?'AI 暂代':p.bot?'AI':p===me?'我':''
   return state.score.map((score,t)=>{
     const rows=state.players.filter(p=>p.team===t).sort((a,b)=>b.damage-a.damage||b.kills-a.kills||a.deaths-b.deaths)
-    const status=final?(t===me.team?'我方':'对方')+(stats?'':' · 每人 +'+gold(payout[t])):
+    const status=final?(t===me.team?'我方':'对方')+(stats?' · '+stats.wins[t]+' 胜':' · 每人 +'+gold(payout[t])):
       (stats?stats.wins[t]+' 胜 · ':'')+'剩余战力 '+score+'<small class="team-gold">本局每人 +'+gold(payout[t])+'</small>'
     return `<div><div class="team ${t?'red':'blue'}">${t?'赤焰队':'蓝锋队'}<strong>${status}</strong></div>
       <table><thead><tr><th>队员</th><th>伤害</th><th>击败</th><th>阵亡</th><th>K / D</th><th>连杀加成</th></tr></thead>
@@ -501,7 +540,9 @@ export function finish(state,me){
     {roundCount:1,wins:Number(outcome==='win'),losses:Number(outcome==='loss'),draws:Number(outcome==='draw')}
   const money=totalMoney(game.shopContext())
   s.history.unshift({result,score:own+' : '+other,...totals,money,mode:level.name+' · '+(lobby.mode?'局域网':tiers[s.difficulty]),damage:me.damage,kills:me.kills,deaths:me.deaths,bestStreak:me.bestStreak,bonusPoints:me.bonusPoints,date:new Date().toLocaleDateString()})
-  s.history.length=Math.min(50,s.history.length);save()
+  s.history.length=Math.min(50,s.history.length)
+  changedPreference=false
+  save()
   modal('end','对战'+result,resultSummary(state,me,outcome,result,level.name,art[level.id],clock(stats?.elapsed??ROUND_SECONDS-state.time),stats)+
     '<div class="result-details">'+moneyReport(money,walletPending(lobby.mode),lobby.mode)+roundRecord(state,me,stats,clock)+'<div class="boards">'+board(state,me,true)+'</div></div>'+
     '<div class="row result-actions">'+btn('home','返回大厅')+btn('again',(stats?'再来一场':'再来一局')+icon('right'),'primary')+'</div>',

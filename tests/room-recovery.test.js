@@ -1,37 +1,28 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises'
-import {randomBytes,randomUUID} from 'node:crypto'
-import {resolve} from 'node:path'
 import {Match,STEP,inputFor} from '../src/match.js'
 import {launch} from '../src/utility.js'
 import {maps} from '../src/maps.js'
 import {INTERMISSION} from '../src/rounds.js'
 import {RoomFeed} from '../src/room-feed.js'
+import {PeerRoom} from '../src/peer-room.js'
 import {prices} from '../src/economy.js'
 
-await mkdir('.qa',{recursive:true})
-process.env.BREAKLINE_WALLET_DIR=await mkdtemp(resolve('.qa/recovery-'))
-const {RoomStore}=await import('../src/room-store.js')
-const {openBook,walletId,readRoomWallet}=await import('../src/room-wallet.js')
-let count=10000
 function setup(mapId='harbor'){
+  const transport={buffered:()=>0,deliver(id,raw){this.frame=JSON.parse(raw)}}
   const sim=new Match(1,mapId,undefined,()=>.3,3)
-  const room={sim,users:new Set(),held:new Set(),books:new Map(),code:'REC'+(++count)}
-  const store=new RoomStore(count)
-  const seats=[0,1].map(i=>{
-    const secret=randomBytes(32).toString('hex')
-    const id=walletId(secret),book=openBook(id)
-    const actor=sim.join({name:'Player'+i},book)
-    const socket={},session={room,id,book,actor,socket,ticket:randomUUID()}
-    socket.session=session
-    room.users.add(socket)
-    room.books.set(id,book)
-    return {id,secret,session,actor,book}
+  const room=new PeerRoom(sim,transport)
+  const seats=['routeBlue','routeRed'].map((id,i)=>{
+    const actor=sim.players[room.join(id,{name:'Member'+i},0).id]
+    return {id,actor,book:room.books.get(id)}
   })
-  return {room,store,sim,a:seats[0],b:seats[1]}
+  return {room,sim,transport,a:seats[0],b:seats[1]}
 }
 const tick=(m,n)=>{for(let i=0;i<n;i++)m.tick()}
+function capture(room,transport){
+  room.broadcast(50)
+  return transport.frame
+}
 
 test('temporary AI cannot be replaced or carry held controls into the next human input',()=>{
   const m=new Match()
@@ -79,7 +70,7 @@ test('a stand-in with no guns or blade does not consume limited items or freeze 
 })
 test('all five maps retain exact match, loot, flying projectiles and the original paid respawn gear',async()=>{
   for(const map of maps){
-    const {room,store,sim,a,b}=setup(map.id)
+    const {room,sim,a,b,transport}=setup(map.id)
     const p=a.actor
     p.hp=57;p.armor=19;p.damage=64;p.kills=1
     sim.supplies.drop(p)
@@ -91,12 +82,12 @@ test('all five maps retain exact match, loot, flying projectiles and the origina
     sim.inputs[b.actor.id]=inputFor(b.actor,{slot:3,press:1})
     tick(sim,3)
     assert.ok(sim.pulses.length===1&&sim.projectiles.length===2)
-    const events=sim.events.length
-    store.save(room,true)
-    assert.equal(sim.events.length,events)
-    const raw=await readFile(store.path(room.code),'utf8')
-    assert.ok(!raw.includes(a.secret)&&!raw.includes(b.secret))
-    const [saved]=store.load(),restored=saved.sim
+    const frame=capture(room,transport)
+    const payloadText=JSON.stringify(frame)
+    for(const k of ['balance','entries','playerKey','walletHash','ticket'])
+      assert.ok(!payloadText.includes('"'+k+'":'))
+    const backup=PeerRoom.resume(frame,transport,100)
+    const restored=backup.sim
     assert.equal(restored.mapId,map.id)
     for(const field of ['tickNumber','eventSeq','nextEffect','score','time','round','rounds','roundCount','intermission','stations','loot','projectiles','pulses','explosions','clouds'])
       assert.deepEqual(restored[field],JSON.parse(JSON.stringify(sim[field])),field)
@@ -104,11 +95,11 @@ test('all five maps retain exact match, loot, flying projectiles and the origina
     const next=restored.players[p.id]
     for(const k of ['hp','armor','ammo','damage','kills','x','y','z','seat','life','primary'])
       assert.deepEqual(next[k],p[k])
-    assert.equal(saved.seats[0].ticket,a.session.ticket)
+    assert.equal(backup.join(a.id,{returning:true},100).id,p.id)
     const feed=new RoomFeed(),peer=feed.subscribe(restored)
     feed.capture(restored)
     const payload=feed.packet(peer,0)
-    for(const privateField of [a.secret,a.id,a.session.ticket,'walletHash','receipts','balance'])
+    for(const privateField of [a.id,'walletHash','receipts','balance'])
       assert.ok(!payload.includes(privateField))
     assert.equal(JSON.parse(payload).events.length,0)
     restored.handoff(next)
@@ -119,58 +110,65 @@ test('all five maps retain exact match, loot, flying projectiles and the origina
     Object.assign(next,{hp:0,spawnIn:STEP})
     restored.tick()
     assert.equal(next.primary,'ak')
-    assert.equal(readRoomWallet(a.id).balance,13000)
+    assert.equal(restored.books.get(p.id).current.spent,3000)
   }
 })
-test('an approved discounted change survives recovery and is charged exactly once when AI respawns',()=>{
-  const {sim,room,a,store}=setup()
+test('an approved discounted change survives a transfer and is charged once when AI respawns',()=>{
+  const {sim,room,a,transport}=setup()
   Object.assign(a.actor,{hp:0,spawnIn:STEP,shopping:true,shopTime:14})
   const cost=prices.armor5*.8
   assert.equal(sim.planGear(0,{armorTier:5,cost}).cost,cost)
-  store.save(room,true)
-  const [{sim:restored}]=store.load()
-  assert.equal(readRoomWallet(a.id).balance,13000)
+  room.leave(a.id,false,40)
+  const copy=PeerRoom.resume(capture(room,transport),transport,50)
+  const restored=copy.sim
+  assert.equal(copy.books.get(a.id).current.spent,3000)
   restored.tick()
   const player=restored.players[0]
   assert.equal(player.armorTier,5)
-  restored.handoff(player)
+  copy.join(a.id,{returning:true},80)
   Object.assign(player,{hp:0,spawnIn:STEP})
   restored.tick()
-  const balance=readRoomWallet(a.id)
-  assert.equal(balance.balance,13000-cost)
-  assert.deepEqual(balance.entries.map(e=>e.kind),['discount','entry','welcome'])
+  assert.deepEqual(copy.books.get(a.id).current.purchases.map(e=>e.kind),['entry','discount'])
+  assert.equal(copy.books.get(a.id).current.spent,3000+cost)
 })
-test('a restored intermission pays each member once and never treats the next round as a new match',()=>{
-  const {sim,room,a,b,store}=setup()
+test('a transfer during intermission preserves paid items and each settled round once',()=>{
+  const {sim,room,a,b,transport}=setup()
   sim.score=[2700,1800];sim.time=STEP;sim.tick()
-  store.save(room,true)
-  const [{sim:m}]=store.load()
+  const backup=PeerRoom.resume(capture(room,transport),transport,50),m=backup.sim
   assert.equal(m.intermission,INTERMISSION)
   assert.deepEqual(m.rounds,sim.rounds)
-  m.handoff(m.players[0])
   m.tick(INTERMISSION)
   assert.equal(m.round,2)
   assert.equal(m.books.get(0).current.spent,0)
   m.score=[3100,3300];m.time=STEP;m.tick()
-  assert.equal(readRoomWallet(a.id).balance,13000+1800+300)
-  assert.equal(readRoomWallet(b.id).balance,13000+900+500)
-  for(const {id} of [a,b])assert.deepEqual(readRoomWallet(id).entries.map(e=>e.kind),['income','income','entry','welcome'])
-  // Simulate a crash after payout but before a new room save. Replaying
-  // this stale room could pay the same round twice.
-  assert.deepEqual(store.load(),[])
-  assert.equal(readRoomWallet(a.id).balance,15100)
+  assert.deepEqual(backup.books.get(a.id).receipts.map(r=>r.earned),[1800,300])
+  assert.deepEqual(backup.books.get(b.id).receipts.map(r=>r.earned),[900,500])
+  backup.dispose()
+  assert.equal(backup.sim,null)
+  assert.equal(backup.feed,null)
+  assert.equal(backup.members.size+backup.books.size+backup.cursors.size,0)
 })
-test('corrupt or expired checkpoints never create a substitute paid room',async()=>{
-  const {room,store}=setup()
-  store.save(room,true)
-  await writeFile(store.path(room.code),'{"version":1')
-  assert.deepEqual(store.load(),[])
-  for(const ws of room.users){
-    room.held.add(ws.session)
-    ws.session.socket=null
-    ws.session.until=performance.now()-1
-  }
-  room.users.clear()
-  store.save(room,true)
-  assert.deepEqual(store.load(),[])
+test('a skipped packet always restores handover context even after a slow receiver',()=>{
+  const {room,transport}=setup()
+  const first=capture(room,transport)
+  assert.ok(first.handover.books)
+  const delta=capture(room,transport)
+  assert.equal(delta.handover.books,undefined)
+  transport.buffered=()=>1e6
+  capture(room,transport)
+  transport.buffered=()=>0
+  assert.ok(capture(room,transport).handover.books)
+})
+
+test('handover time counts toward an existing hold and never extends it past 60 seconds',()=>{
+  const {room,transport,b}=setup()
+  room.leave(b.id,false,0)
+  const original=capture(room,transport)
+  const next=PeerRoom.resume(structuredClone(original),transport,4500,4450)
+  assert.equal(next.members.get(b.id).until,60000)
+  next.expire(60000)
+  assert.ok(!next.members.has(b.id))
+  const expired=PeerRoom.resume(original,transport,61000,60950)
+  assert.ok(!expired.members.has(b.id))
+  assert.equal(expired.sim.players[b.actor.id].takeover,undefined)
 })

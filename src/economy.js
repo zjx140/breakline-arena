@@ -52,7 +52,7 @@ export function account(raw){
   if(!validGold(raw?.balance))return {balance:STARTING_GOLD,entries:[{kind:'welcome',amount:STARTING_GOLD,balance:STARTING_GOLD}]}
   return {balance:raw.balance,entries:Array.isArray(raw.entries)?raw.entries.slice(0,30):[]}
 }
-function post(wallet,kind,amount,round){
+export function post(wallet,kind,amount,round){
   if(!validGold(wallet.balance+amount))throw Error('无效的金币余额')
   wallet.balance+=amount
   const entry={kind,amount,balance:wallet.balance,round}
@@ -71,8 +71,8 @@ export function teamIncome(scores){
   return [1,0].map(enemy=>Math.min(TEAM_POINTS,Math.max(0,TEAM_POINTS-scores[enemy]))*COINS_PER_POINT)
 }
 
-// One book per human and match. Only the account survives the match.
-// No player-supplied price, balance, ownership or payout is authoritative.
+// A P2P referee holds a price journal (wallet === null), never other
+// players' balances. The same price and discount rules apply in both modes.
 export class RoundBook{
   constructor(wallet=account(),persist=()=>{}){
     this.wallet=wallet
@@ -86,8 +86,14 @@ export class RoundBook{
     this.persist(this.wallet)
   }
   snapshot(){
-    return {balance:this.wallet.balance,entries:this.wallet.entries,owned:this.owned,
+    return {balance:this.wallet?.balance,entries:this.wallet?.entries,owned:this.owned,
       current:this.current,receipts:this.receipts,selected:this.selected,revision:this.revision}
+  }
+  static fromJournal(journal){
+    const book=new RoundBook(null)
+    for(const key of ['owned','current','receipts','selected','pending','revision'])
+      if(journal[key]!==undefined)book[key]=journal[key]
+    return book
   }
   begin(round,initial,change=null){
     // A reconnect resumes the paid loadout. Each new round needs a fresh
@@ -98,23 +104,24 @@ export class RoundBook{
       // Count their earlier purchases without posting any missed income.
       this.receipts.push({...this.current,closed:true,absent:true})
     }
-    const opening=this.wallet.balance
-    const aid=this.selected?0:relieve(this.wallet,round)
-    this.current={round,opening,spent:0,saved:0,aid,earned:0,closed:false,budget:false}
+    const opening=this.wallet?.balance
+    const aid=this.selected||!this.wallet?0:relieve(this.wallet,round)
+    this.current={round,opening,spent:0,saved:0,aid,earned:0,closed:false,budget:false,purchases:[]}
     if(this.selected){
       this.revision++
       return this.respawn(change)
     }
     const desired=validateGear(this.pending?.gear??change??initial)
     this.pending=null
-    this.current.budget=quote(desired).total>this.wallet.balance
+    this.current.budget=!!this.wallet&&quote(desired).total>this.wallet.balance
     return this.buy(this.current.budget?budgetGear:desired,false,'entry')
   }
   buy(gear,discount,kind){
     const bill=quote(gear,this.owned,discount)
-    if(bill.total>this.wallet.balance)return null
+    if(this.wallet&&bill.total>this.wallet.balance)return null
     if(bill.total){
-      post(this.wallet,kind,-bill.total,this.current.round)
+      if(this.wallet)post(this.wallet,kind,-bill.total,this.current.round)
+      this.current.purchases.push({kind,cost:bill.total})
       this.current.spent+=bill.total
       this.current.saved+=bill.saved
       this.owned.push(...bill.items.filter(item=>item.cost).map(item=>item.id))
@@ -127,7 +134,7 @@ export class RoundBook{
     if(!between&&(!this.current||this.current.closed))return {error:'本局已结束'}
     const bill=quote(raw,this.owned,discount)
     if(expected!==undefined&&expected!==bill.total)return {error:'价格已更新，请重新确认'}
-    if(bill.total>this.wallet.balance)return {error:'金币不足，请调整配装'}
+    if(this.wallet&&bill.total>this.wallet.balance)return {error:'金币不足，请调整配装'}
     this.pending={gear:bill.gear,discount}
     this.revision++
     return {gear:bill.gear,cost:bill.total}
@@ -143,12 +150,12 @@ export class RoundBook{
     if(!row||row.round!==round||row.closed)return
     row.closed=true
     row.earned=earned
-    const entry=post(this.wallet,'income',row.earned,round)
-    row.aid+=relieve(this.wallet,round)
-    row.balance=this.wallet.balance
-    // Keep a receipt with the credit so the lobby can show the difference
-    // even after another kit is bought or the player reloads the page.
-    entry.receipt={opening:row.opening,spent:row.spent,aid:row.aid,balance:row.balance}
+    if(this.wallet){
+      const entry=post(this.wallet,'income',row.earned,round)
+      row.aid+=relieve(this.wallet,round)
+      row.balance=this.wallet.balance
+      entry.receipt={opening:row.opening,spent:row.spent,aid:row.aid,balance:row.balance}
+    }
     this.receipts.push({...row})
     if(final)this.pending=null
     this.changed()

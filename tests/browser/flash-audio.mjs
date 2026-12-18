@@ -1,3 +1,4 @@
+import {fixturePage} from '../fixture-page.mjs'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {Match} from '../../src/match.js'
@@ -64,7 +65,7 @@ try{
     }
   })
   let peer
-  await p.route('http://127.0.0.1/',r=>r.fulfill({path:'index.html',contentType:'text/html; charset=utf-8'}))
+  await p.route('http://127.0.0.1/',async r=>r.fulfill({body:await fixturePage(),contentType:'text/html; charset=utf-8'}))
   await p.routeWebSocket('ws://127.0.0.1/play',socket=>{
     peer=socket
     socket.onMessage(raw=>{

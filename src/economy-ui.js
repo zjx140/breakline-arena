@@ -32,11 +32,9 @@ function netChange({earned,spent,aid=0}){
   return '<span class="net-change">净变化 <b class="'+(net>0?'gain':net<0?'expense':'')+'">'+
     (net>0?'+':net<0?'−':'')+gold(Math.abs(net))+'</b></span>'
 }
-function saveWarning(lan,pending){
-  if(pending==='host')return '<p class="save-warning" role="alert">余额已更新，房主存档正在重试。请保持房主服务运行，稍后重新打开金币账户核对。</p>'
-  if(pending==='cached')return '<p class="save-warning" role="alert">暂时无法与房主核对余额，当前显示上次缓存。连接原房主后重新打开金币账户即可核对，无需开局。</p>'
+function saveWarning(lan){
   return '<p class="save-warning" role="alert">'+(lan?
-    '房主已保存联机余额，本机缓存写入失败。请保留此页面并检查浏览器存储权限。':
+    '本局结算尚未写入本机。请保留页面并检查浏览器存储权限。':
     '金币暂存在当前页面，请先恢复浏览器存储权限或释放空间，再打开金币账户重试保存。')+'</p>'
 }
 // Older saves have only the ledger. Reconstruct a display-only receipt
@@ -81,15 +79,15 @@ export function walletPage(wallet,lan,pending=false){
     return '<div class="cash-entry"><span>'+labels[e.kind]+(e.round?' · 第 '+Number(e.round)+' 局':'')+'</span>'+
       '<b class="'+(positive?'gain':'expense')+'">'+(positive?'+':'−')+gold(Math.abs(e.amount))+'</b><small>余额 '+gold(e.balance)+'</small></div>'
   }).join('')
-  return '<div class="wallet-head"><small>'+(lan?'局域网 · 房主存档':'人机 · 本机存档')+'</small><strong>'+badge(wallet.balance)+'</strong>'+
+  return '<div class="wallet-head"><small>'+(lan?'P2P · 本机结算':'人机 · 本机存档')+'</small><strong>'+badge(wallet.balance)+'</strong>'+
     '<span>首玩赠送 '+gold(STARTING_GOLD)+' 金币</span></div>'+
-    (pending?saveWarning(lan,pending):'')+lastReceipt(wallet)+
+    (pending?saveWarning(lan):'')+lastReceipt(wallet)+
     '<div class="wallet-rules"><p><b>每局收入</b>敌方每减少 1 点战力，队内每人各得 '+COINS_PER_POINT+' 金币。中途加入也享受本局全额收入。</p>'+
     '<p><b>按场购买</b>一场打 1–10 局，初始配装只扣一次。换局、复活、换回本场已购物品都免费。试选和地面拾取也免费。</p>'+
     '<p><b>复活优惠</b>阵亡等待时确认换装，新物品享 '+RESPAWN_PERCENT/10+' 折，实际复活时扣款。</p>'+
     '<p><b>低余额救济</b>局后不足 '+gold(MIN_KIT)+' 时补到 '+gold(RELIEF_TARGET)+'。本场已购装备继续保留。</p></div>'+
     priceList()+'<h3>最近收支</h3><div class="cash-log">'+rows+'</div>'+
-    '<p class="wallet-foot">人机与局域网分开记账。'+(lan?'使用同一浏览器和房主地址即可继续使用存档。':'清除浏览器存储会清除本机金币。')+'</p>'
+    '<p class="wallet-foot">人机与局域网分开记账。'+(lan?'每局结算后更新本机余额。请使用相同的浏览器和游戏地址。':'清除浏览器存储会清除本机金币。')+'</p>'
 }
 
 export function roundMoney(book,state){
@@ -113,5 +111,5 @@ export function moneyReport(totals,pending=false,lan=false){
     '<span>配装支出 <b>'+expense(spent)+'</b></span>'+
     (saved?'<span>折扣已省 <b>'+gold(saved)+'</b></span>':'')+
     (aid?'<span>救济金 <b class="gain">+'+gold(aid)+'</b></span>':'')+
-    netChange(totals)+'<span>余额 '+badge(balance)+'</span></div>'+(pending?saveWarning(lan,pending):'')
+    netChange(totals)+'<span>余额 '+badge(balance)+'</span></div>'+(pending?saveWarning(lan):'')
 }

@@ -55,6 +55,7 @@ h2{font-size:16px;font-weight:800}
 #explain{color:#acbfd2;margin:13px 0 24px;font-size:13px}
 .summary{gap:20px;padding:19px 22px;background:#0f2238;border-left:3px solid #4cd4fb;flex-wrap:wrap}
 .summary p{max-width:435px;font-size:13px;color:var(--muted);margin-top:5px}
+.summary+.summary{margin-top:12px;border-color:#faad62}
 .summary>div:first-child{flex:1;min-width:245px}
 .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;flex:1}
 .metrics div{text-align:center;border-left:1px solid #35506a}
@@ -130,10 +131,18 @@ footer{margin-top:14px;font-size:12px;color:#92a9bf}
     <div><b id="duration"></b><small>实战时长</small></div>
   </div>
 </section>
-<footer>本机 Chrome 多客户端测试，使用真实 WebSocket 连接。爆点对照采用受控场景，完整对战按正常速度运行。各设备实际显示时间会受网络和帧率影响。</footer>
+<section class="summary">
+  <div><h2>十人 P2P 接管</h2><p id="handover"></p></div>
+  <div class="metrics">
+    <div><b id="links"></b><small>WebRTC 直连</small></div>
+    <div><b id="elapsed"></b><small>关页接管耗时</small></div>
+    <div><b id="leaders"></b><small>判定玩家座位</small></div>
+  </div>
+</section>
+<footer>同一电脑运行独立 Chrome 会话。上方爆点画面对照使用受控时刻，实战和接管另用真实 WebRTC 直连。关页接管耗时为本次记录，突然断网还要等待故障检测。实际表现受设备与网络影响。</footer>
 </main>
 <script>
-const {snapshots,match}=/*CAPTURES*/
+const {snapshots,match,direct}=/*CAPTURES*/
 const $=id=>document.getElementById(id)
 const names=['使用者','对手','队友','隔墙玩家','中途加入']
 const notes=[
@@ -179,7 +188,11 @@ function draw(){
 buttons.forEach((b,i)=>b.onclick=()=>{effect=i;draw()})
 comparison.forEach(b=>b.onclick=()=>setCut(+b.dataset.cut))
 $('slider').oninput=e=>setCut(+e.target.value)
-$('session').textContent='三个客户端逐帧比较了房主广播的状态，所核对的快照全部一致。其中一个客户端额外模拟了 55–83 毫秒的单向延迟。'
+$('session').textContent='对比判定玩家直接发出的数据和另外两端收到的同编号数据，全部一致。其中一端额外加入 55–83 毫秒的接收延迟。'
+$('handover').textContent='关闭房间入口服务后，已直连的玩家继续比赛。判定玩家关页后由第二位接管，第二位主动退出后再由第三位接管。每小局结束只写入该局结算，整场打完保存总结果。'
+$('links').textContent=direct.links+' 条'
+$('elapsed').textContent=(direct.elapsed/1000).toFixed(2)+' s'
+$('leaders').textContent=direct.roles.map(r=>r.seat).join(' → ')
 $('aligned').textContent=match.aligned.toLocaleString('zh-CN')
 $('score').textContent=match.score.join(' : ')
 const seconds=Math.round(match.rounds[0].duration)

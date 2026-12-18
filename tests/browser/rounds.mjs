@@ -25,7 +25,7 @@ if(process.argv.includes('--host')){
     }
     process.send({round:this.round,roundCount:this.roundCount,intermission:this.intermission,finished:this.finished})
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await run()
 
 async function run(){
@@ -119,7 +119,7 @@ async function run(){
         c=await join('迟来的队友',1,{width:800,height:490})
         await waitBreak(c,1,'win')
         assert.equal(await c.textContent('#roundSeconds'),'3')
-        assert.equal((await ledger(c)).balance,16000)
+        assert.equal(await ledger(c),null)
         // Pausing a network client must not hold the server at the boundary.
         await b.tap('#touchPause')
         await b.waitForSelector('[data-action=resume]')
@@ -127,9 +127,8 @@ async function run(){
         await waitRound(c,2)
         assert.equal(await c.textContent('#blueWins'),'1 胜')
         lateWallet=await ledger(c)
-        assert.equal(lateWallet.balance,13000)
-        assert.deepEqual(lateWallet.entries.map(e=>e.kind),['entry','welcome'])
-        assert.equal(lateWallet.entries[0].round,2)
+        assert.equal(lateWallet,null)
+        assert.equal(await c.textContent('#hudCoins'),'13,000')
         assert.equal(await b.isVisible('[data-action=resume]'),true)
         await b.tap('[data-action=resume]')
         // Voluntarily leave before the second settlement. A page reload
@@ -212,8 +211,9 @@ async function run(){
     await click(b,'again')
     await waitRound(b,1)
     const replay=await ledger(b)
-    assert.equal(replay.entries.filter(e=>e.kind==='entry').length,2)
-    assert.equal(replay.balance,13000+earnings(1,10)-3000)
+    assert.equal(replay.entries.filter(e=>e.kind==='entry').length,1)
+    assert.equal(replay.balance,13000+earnings(1,10))
+    assert.equal(await b.textContent('#hudCoins'),(replay.balance-3000).toLocaleString('zh-CN'))
     assert.equal((await saved(b)).roundCount,2)
     assert.equal(await b.textContent('#blueWins'),'0 胜')
     await b.tap('#touchPause')

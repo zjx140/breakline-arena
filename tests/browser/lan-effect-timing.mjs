@@ -44,7 +44,7 @@ if(process.argv.includes('--host')){
       active=null
     }
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await main()
 
 // Pace the unmodified client's game loop with the browser's wall clock.

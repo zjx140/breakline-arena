@@ -1,3 +1,4 @@
+import {fixtureSource} from '../fixture-page.mjs'
 import assert from 'node:assert/strict'
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
@@ -61,7 +62,7 @@ if(process.argv.includes('--host')){
       process.send({stage:'burst',trace,blast:this.explosions[0],tick:this.tickNumber,ammo:this.players[0].ammo})
     }
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await main()
 
 function watch(){
@@ -123,7 +124,7 @@ async function main(){
   const quick=process.argv.includes('--quick')
   const seats=quick?[0,5,1]:[0,5,1,6,2,7,3,8,4,9]
   await mkdir('.qa',{recursive:true})
-  const [html,game,wallets]=await Promise.all([readFile('index.html','utf8'),readFile('src/game.js','utf8'),mkdtemp(resolve('.qa/throw-room-'))])
+  const [html,game,wallets]=await Promise.all([readFile('index.html','utf8'),fixtureSource(),mkdtemp(resolve('.qa/throw-room-'))])
   const code=await build({stdin:{contents:game+'\n;('+observe.toString()+')()',resolveDir:resolve('src')},
     loader:{'.webp':'dataurl'},bundle:true,write:false,minify:true,format:'iife',target:'es2020'})
   const source=html.slice(0,html.indexOf('<script>'))+'<script>'+code.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')+'</script></body></html>'

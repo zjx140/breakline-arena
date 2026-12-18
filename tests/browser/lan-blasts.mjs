@@ -34,7 +34,7 @@ if(process.argv.includes('--host')){
       id:p.id,hp:p.hp,armor:p.armor,team:p.team,tier:p.armorTier,blind:p.blind,shield:p.shield,position:point(p)
     })),score:this.score,blast:this.explosions[0],cloud:this.clouds[0],pulse:this.pulses[0]})
   }
-  await import('../../server.mjs')
+  await import('../fixture-host.mjs')
 }else await main()
 
 // Toggle a single rendered layer in the same world state, without changing

@@ -1,0 +1,163 @@
+import {Match,STEP,inputFor} from './match.js'
+import {RoomFeed} from './room-feed.js'
+import {RoundBook,quote} from './economy.js'
+import {REJOIN_SECONDS} from './rules.js'
+
+// The elected browser owns the only advancing Match. Other browsers
+// retain the latest handover in RAM without running a second simulation.
+export class PeerRoom{
+  feed=new RoomFeed()
+  members=new Map()
+  books=new Map()
+  cursors=new Map()
+  revision=''
+  constructor(sim,transport){
+    this.sim=sim
+    this.transport=transport
+  }
+  static create(settings,transport){
+    return new PeerRoom(Match.fromSettings(settings),transport)
+  }
+  static resume(frame,transport,now,sinceFrame=0){
+    const h=frame.handover
+    const sim=Match.restore({...frame,tickNumber:frame.tick,eventSeq:h.eventSeq,nextEffect:h.nextEffect,
+      opening:h.opening,loadouts:h.loadouts,reports:h.reports,
+      supplies:{loot:frame.loot,stations:frame.stations,waiting:h.waiting,nextId:h.nextId}})
+    const room=new PeerRoom(sim,transport)
+    room.feed.frame=frame.frame
+    for(const [key,journal] of h.books)room.books.set(key,RoundBook.fromJournal(journal))
+    for(const [key,id,remaining] of h.members){
+      const p=sim.players[id]
+      sim.books.set(id,room.books.get(key))
+      if(remaining>0&&remaining<=sinceFrame){
+        sim.leave(id)
+        continue
+      }
+      const left=Math.max(0,remaining-sinceFrame)
+      if(left)sim.handoff(p,Math.ceil(left/1000))
+      room.members.set(key,{id,until:left?now+left:0})
+    }
+    return room
+  }
+  join(key,config,now){
+    this.expire(now)
+    const sim=this.sim
+    const member=this.members.get(key)
+    if(!member&&config.returning)return {error:'原席位已释放，未另开对局'}
+    if(sim.finished)return {error:'本场已结束'}
+    if(member){
+      if(member.until){
+        sim.handoff(sim.players[member.id])
+        member.until=0
+      }
+      this.attach(key,now)
+      return {id:member.id,resumed:true}
+    }
+    if(!sim.players.some(p=>p.bot&&!p.takeover))return {error:'房间已满，掉线玩家的席位保留 60 秒'}
+    const book=this.books.get(key)??new RoundBook(null)
+    const cost=quote(config).total
+    if(!book.selected&&config.affordable===false)return {funds:cost}
+    const p=sim.join(config,book)
+    if(!p)return {error:'房间已满'}
+    this.members.set(key,{id:p.id,until:0})
+    this.books.set(key,book)
+    this.attach(key,now)
+    return {id:p.id,resumed:false}
+  }
+  attach(key,now){
+    const peer=this.feed.subscribe(this.sim)
+    peer.lastInput=now
+    this.cursors.set(key,peer)
+    this.revision=''
+  }
+  leave(key,explicit,now){
+    const member=this.members.get(key)
+    if(!member)return
+    this.cursors.delete(key)
+    if(explicit){
+      this.sim.leave(member.id)
+      this.members.delete(key)
+    }else if(!member.until){
+      member.until=now+REJOIN_SECONDS*1000
+      this.sim.handoff(this.sim.players[member.id],REJOIN_SECONDS)
+    }
+    this.revision=''
+  }
+  expire(now){
+    for(const [key,{id,until}] of this.members){
+      if(!until)continue
+      if(until<=now)this.leave(key,true,now)
+      else this.sim.players[id].takeover=Math.ceil((until-now)/1000)
+    }
+  }
+  command(key,msg,now){
+    const sim=this.sim,cursor=this.cursors.get(key)
+    if(!cursor||sim.finished||!msg||typeof msg!=='object')return
+    const {id}=this.members.get(key),p=sim.players[id]
+    if(msg.type==='gear'){
+      const result=sim.planGear(id,msg)
+      if(msg.order===undefined)return
+      return {type:'gearResult',order:msg.order,error:result.error,cost:result.cost}
+    }
+    if(msg.round!==undefined&&msg.round!==sim.round)return
+    if(msg.type==='shop')sim.shop(id,msg)
+    if(msg.type==='interact'){
+      const message=sim.interact(id,msg)
+      if(message)return {type:'inventory',message,life:p.life}
+    }
+    if(msg.type!=='input'||sim.intermission||p.hp<=0||msg.life!==p.life||
+        (msg.version??0)!==p.inventoryVersion)return
+    const input=inputFor(p,msg),prior=sim.inputs[id]
+    if(prior&&cursor.inputTick===sim.tickNumber){
+      input.jump||=prior.jump
+      input.reload||=prior.reload
+    }
+    sim.inputs[id]=input
+    cursor.inputTick=sim.tickNumber
+    cursor.lastInput=now
+  }
+  tick(now){
+    this.expire(now)
+    if(!this.cursors.size||this.sim.finished)return
+    for(const [key,cursor] of this.cursors){
+      if(now-cursor.lastInput>400)delete this.sim.inputs[this.members.get(key).id]
+    }
+    this.sim.tick(STEP)
+  }
+  // The frame already contains the players, supplies, effect trajectories
+  // and timers. Send only the missing simulation fields for a handover.
+  broadcast(now){
+    const {sim,transport,feed}=this
+    feed.capture(sim)
+    const frame=feed.state
+    const boundary=sim.finished||sim.intermission>0
+    const h=frame.handover={
+      members:Array.from(this.members,([key,m])=>[key,m.id,Math.max(0,m.until-now)])
+    }
+    // Stable loadouts and settled scorecards can dwarf the live packet in
+    // a long series. Refresh them on changes, new links and skipped frames.
+    const revision=[sim.round,...Array.from(this.books.values(),b=>b.revision)].join('/')
+    if(this.revision!==revision||sim.finished||[...this.cursors.values()].some(c=>c.frame!==frame.frame-1)){
+      this.revision=revision
+      h.books=Array.from(this.books,([key,b])=>[key,{...b.snapshot(),pending:b.pending}])
+      h.reports=sim.reports
+    }
+    if(!sim.finished){
+      const saved=sim.checkpoint()
+      Object.assign(h,{eventSeq:sim.eventSeq,nextEffect:sim.nextEffect,nextId:sim.supplies.nextId,
+        waiting:sim.supplies.waiting,loadouts:saved.loadouts})
+      if(h.books)h.opening=sim.opening
+    }
+    if(boundary)feed.history.length=0
+    for(const [key,cursor] of this.cursors){
+      const value=feed.packet(cursor,transport.buffered(key))
+      if(value)transport.deliver(key,value)
+    }
+  }
+  dispose(){
+    this.cursors.clear()
+    this.members.clear()
+    this.books.clear()
+    this.sim=this.feed=this.transport=null
+  }
+}

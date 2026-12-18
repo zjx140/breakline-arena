@@ -29,13 +29,13 @@ try{
   await lobby(16000)
   await p.click('#start')
   await p.waitForSelector('#game:visible')
-  assert.equal((await read()).balance,13000)
+  assert.equal(await read(),null)
   await p.waitForSelector('#overlay[data-outcome]',{timeout:200000})
   const red=Number(await p.textContent('.result-score.red strong'))
   const earned=3600-red,total=13000+earned
   assert.ok(earned>0)
   assert.equal(await p.textContent('#moneyReport .cash'),total.toLocaleString('zh-CN'))
-  assert.equal((await read()).balance,13000,'the stale copy must really be present')
+  assert.equal(await read(),null,'the blocked write must not leave an intermediate ledger')
   assert.ok(await p.isVisible('.save-warning'))
   await p.click('[data-action=home]')
   await lobby(total)
@@ -56,5 +56,5 @@ try{
   await lobby(total)
   assert.deepEqual(await read(),settled)
   assert.deepEqual(errors,[])
-  console.log('Solo recovery passed. Prior stored balance, payout, final balance:',13000,earned,total)
+  console.log('Solo recovery passed. Provisional balance, payout, final balance:',13000,earned,total)
 }finally{await browser.close()}

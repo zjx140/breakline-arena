@@ -1,3 +1,4 @@
+import {fixturePage} from '../fixture-page.mjs'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {EventEmitter,once} from 'node:events'
@@ -15,7 +16,7 @@ try{
   p.on('pageerror',e=>{errors.push(e.message);console.error(e)})
   p.on('console',m=>{if(m.type()==='error'){errors.push(m.text());console.error(m.text())}})
   await p.addInitScript(()=>localStorage.setItem('breakline-v1',JSON.stringify({music:false,muted:true,quality:0,sensitivity:100})))
-  await p.route('http://127.0.0.1/',r=>r.fulfill({path:'index.html',contentType:'text/html; charset=utf-8'}))
+  await p.route('http://127.0.0.1/',async r=>r.fulfill({body:await fixturePage(),contentType:'text/html; charset=utf-8'}))
   await p.routeWebSocket('ws://127.0.0.1/play',socket=>{
     socket.onMessage(raw=>{
       const msg=JSON.parse(raw)

@@ -12,7 +12,7 @@ async function start(t){
   await once(probe,'listening')
   const {port}=probe.address()
   await new Promise(resolve=>probe.close(resolve))
-  const child=spawn(process.execPath,['server.mjs'],{cwd:new URL('../',import.meta.url),windowsHide:true,
+  const child=spawn(process.execPath,['tests/fixture-host.mjs'],{cwd:new URL('../',import.meta.url),windowsHide:true,
     stdio:['ignore','pipe','inherit'],env:{...process.env,PORT:String(port)}})
   const stopped=once(child,'exit')
   t.after(async()=>{child.kill();await stopped})
