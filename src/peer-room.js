@@ -1,7 +1,7 @@
 import {Match,STEP,inputFor} from './match.js'
 import {RoomFeed} from './room-feed.js'
-import {RoundBook,quote} from './economy.js'
-import {REJOIN_SECONDS} from './rules.js'
+import {RoundBook,quote,teamIncome} from './economy.js'
+import {REJOIN_SECONDS,TEAM_POINTS} from './rules.js'
 
 // The elected browser owns the only advancing Match. Other browsers
 // retain the latest handover in RAM without running a second simulation.
@@ -17,6 +17,31 @@ export class PeerRoom{
   }
   static create(settings,transport){
     return new PeerRoom(Match.fromSettings(settings),transport)
+  }
+  static compatible(frame,prior,source,receiver,finished=false){
+    const h=frame?.handover
+    if(!h||frame.finished!==finished||frame.mapId!==prior.mapId||frame.roundCount!==prior.roundCount||
+        !Number.isSafeInteger(frame.frame)||frame.frame<=prior.frame||
+        !Number.isSafeInteger(frame.tick)||
+        !Number.isSafeInteger(frame.round)||frame.round<prior.round||frame.round>frame.roundCount||
+        ![frame.players,frame.rounds,frame.score,frame.events,frame.loot,frame.stations,frame.projectiles,
+          frame.pulses,frame.clouds,frame.explosions,h.books,h.members,h.reports].every(Array.isArray)||
+        frame.players.length!==10||h.members.length>10||
+        frame.players.some((p,i)=>p?.id!==i||p.team!==Number(i>=5)||!Array.isArray(p.ammo))||
+        h.books.some(b=>!Array.isArray(b)||!Array.isArray(b[1]?.receipts))||
+        h.members.some(m=>!Array.isArray(m)||!frame.players[m[1]]||!h.books.some(b=>b[0]===m[0])))return false
+    // A final kill can also produce the odd tick between two broadcasts.
+    const extra=2*(frame.frame-prior.frame)-(frame.tick-prior.tick)
+    if(extra!==0&&!(finished&&extra===1))return false
+    if(finished){
+      const last=h.reports.at(-1)
+      if(frame.round!==frame.roundCount||frame.rounds.length!==frame.round||h.reports.length!==frame.round||
+        last?.round!==frame.round||last?.players?.length!==10||frame.score.length!==2||
+        frame.score.some((n,i)=>!Number.isInteger(n)||n<0||n>TEAM_POINTS||n!==last.score?.[i]||
+          n!==frame.rounds.at(-1)?.score?.[i])||teamIncome(frame.score).some((n,i)=>n!==last.income?.[i]))return false
+    }else if(!Number.isSafeInteger(h.eventSeq)||h.eventSeq<prior.handover.eventSeq||
+      ![h.loadouts,h.opening,h.waiting].every(Array.isArray)||h.loadouts.length!==10)return false
+    return [source,receiver].every(id=>h.members.some(([key,,hold])=>key===id&&!hold))
   }
   static resume(frame,transport,now,sinceFrame=0){
     const h=frame.handover

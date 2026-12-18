@@ -1,6 +1,6 @@
 {
   "name": "breakline-arena",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -20,7 +20,8 @@
     "test:lan": "node --test tests/lan-sync.test.js tests/lan-room.test.js tests/modules-lan.test.js tests/supply-lan.test.js && node tests/browser/net.mjs && node tests/browser/lan-shot-audio.mjs && node tests/browser/lan-poses.mjs && node tests/browser/lan-effects.mjs && node tests/browser/rounds.mjs",
     "test:shot-audio": "node --test tests/sfx.test.js tests/flash-audio.test.js tests/modules-lan.test.js && node tests/browser/lan-shot-audio.mjs && node tests/browser/flash-audio.mjs",
     "test:lan-full": "node tests/browser/lan-full.mjs",
-    "test:p2p": "node --test tests/lan-rejoin.mjs tests/room-recovery.test.js tests/economy-lan.test.js tests/wallet-storage.test.js && node tests/browser/p2p.mjs && node tests/browser/p2p.mjs --full && node tests/browser/lan-payouts.mjs",
+    "test:p2p": "node --test tests/lan-rejoin.mjs tests/room-recovery.test.js tests/peer-handover.test.js tests/economy-lan.test.js tests/wallet-storage.test.js && node tests/browser/p2p.mjs && node tests/browser/p2p.mjs --full && node tests/browser/lan-payouts.mjs",
+    "test:p2p-combat": "node --test tests/peer-handover.test.js && node tests/browser/p2p-final.mjs && node tests/browser/p2p-combat.mjs",
     "test:rejoin": "node --test tests/room-recovery.test.js tests/lan-rejoin.mjs && node tests/browser/lan-rejoin.mjs && node tests/browser/host-restart.mjs",
     "test:economy": "node --test tests/economy.test.js tests/economy-lan.test.js tests/wallet-storage.test.js && node tests/browser/economy.mjs",
     "test:payouts": "node --test tests/economy.test.js tests/economy-lan.test.js tests/wallet-storage.test.js && node tests/browser/lan-payouts.mjs && node tests/browser/wallet-recovery.mjs && node tests/browser/rounds-solo.mjs",

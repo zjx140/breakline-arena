@@ -64,3 +64,29 @@ await runPeers(3,async({pages,all,active,join,summary,connected,state,wait,pause
   assert.equal((await state(started)).released,true)
   console.log('Guest recovery, free return, immediate exit and last-browser loss passed')
 })
+
+// Restore networking before the usual 350 ms election grace period. An
+// open channel alone must never be mistaken for an active referee.
+await runPeers(3,async({pages,summary,connected,all,state,wait,pause})=>{
+  const initial=await summary('brief outage')
+  for(const [index,id] of [[0,5],[1,0]]){
+    const p=pages[index],prior=await state(p)
+    assert.ok(prior.owns)
+    await p.mouse.down()
+    await pause(170)
+    const start=Date.now()
+    await p.context().setOffline(true)
+    await wait(p,()=>window.peerStatus().waiting)
+    await pause(30)
+    await p.context().setOffline(false)
+    const offline=Date.now()-start
+    await p.mouse.up()
+    await connected()
+    await all(q=>wait(q,n=>window.peerStatus().tick>n+12,prior.tick))
+    const next=await summary('fast return')
+    assert.ok(next.every(s=>s.referee===id&&s.term===prior.term+1&&s.game===initial[0].game))
+    assert.ok(next.every(s=>s.wallet===13000&&s.records===null))
+    assert.deepEqual(next.map(s=>s.players[s.id][1]),initial.map(s=>s.players[s.id][1]))
+    console.log('Outage ms',offline,'all advancing ms',Date.now()-start)
+  }
+})

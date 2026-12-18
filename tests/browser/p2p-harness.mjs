@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process'
 import {resolve} from 'node:path'
 import {once} from 'node:events'
 
-export async function runPeers(count,exercise){
+export async function runPeers(count,exercise,{probe,viewport}={}){
 const full=count>=8
 const code='P2P6',errors=[],pages=[],record=[]
 const identities=Array.from({length:count},(_,i)=>i%2?5+(i-1)/2:i/2)
@@ -29,7 +29,7 @@ async function stop(){
 }
 const [html,game]=await Promise.all([readFile('index.html','utf8'),readFile('src/game.js','utf8')])
 // Only the measured build has these inspection and round-ending hooks.
-// No changes to transport, movement, hit detection, clocks or wallets.
+// An optional probe can instrument individual browser tests.
 function hooks(){
   window.peerStatus=()=>({
     playing,waiting,paused,id:myId,tick:state?.tick,game:gameId,
@@ -61,7 +61,8 @@ function hooks(){
       type:values.find(v=>v.id===pair?.localCandidateId)?.candidateType,sent:ch?.bytesSent??pair?.bytesSent,received:ch?.bytesReceived??pair?.bytesReceived}
   }))
 }
-const bundle=await build({stdin:{contents:game+'\n;('+hooks.toString()+')()',resolveDir:resolve('src')},
+const inspect=probe?'\n;('+probe.toString()+')()':''
+const bundle=await build({stdin:{contents:game+'\n;('+hooks.toString()+')()'+inspect,resolveDir:resolve('src')},
   bundle:true,write:false,target:'es2020',format:'iife',minify:true,loader:{'.webp':'dataurl'}})
 const pageText=html.slice(0,html.indexOf('<script>'))+'<script>'+bundle.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')+'</script></body></html>'
 const active=()=>pages.filter(p=>!p.isClosed())
@@ -71,7 +72,7 @@ const wait=(p,fn,data)=>p.waitForFunction(fn,data,{timeout:22000})
 const pause=ms=>new Promise(done=>setTimeout(done,ms))
 const signals=new Set()
 async function join(i,context,expected={}){
-  context??=await browser.newContext({viewport:{width:full?540:880,height:full?340:550}})
+  context??=await browser.newContext({viewport:viewport??{width:full?540:880,height:full?340:550}})
   const p=await context.newPage()
   p.on('pageerror',e=>{errors.push(e.message);console.error('Page',i,e.message.slice(0,160))})
   p.on('websocket',ws=>{
