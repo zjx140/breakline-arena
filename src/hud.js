@@ -7,7 +7,7 @@ import {board, lobby} from './menu.js'
 import {regions,MAX_HP,armorFor,LOW_HP,TEAM_POINTS} from './rules.js'
 import {resetAlert,triggerAlert,updateAlert} from './alert.js'
 import {getMap} from './maps.js'
-import {FLOOR,liftAccess,liftName,liftStatus,storey,doorBlocked} from './lifts.js'
+import {FLOOR,liftAccess,liftName,liftStatus,displayFloor,doorBlocked} from './lifts.js'
 import {STEP} from './match.js'
 import {tunnelAt,overlaps} from './terrain.js'
 import {resetStreaks,announceStreak,showStreakMeter} from './streak.js'
@@ -249,7 +249,7 @@ export function hud(state,p,dt,tab,age,touch,vision,throwMode=null){
   if(p.hp>0){
     const rise=p.grounded&&p.y>0&&level.ascents.find(a=>p.y>=a.bottom&&p.y<=a.bottom+a.h&&overlaps(a,p.x,p.z))
     if(level.floors){
-      const n=lift?.inside?Math.round(lift.car.y/FLOOR):storey(level,p.y)
+      const n=displayFloor(level,p,lift)
       route=(n+1)+'F · '+(rise?'楼梯间':level.floors[n])
     }else if(p.climbing)route='攀爬中　'+Math.round(p.y/level.ladders[p.climbing-1].h*100)+'%'
     else if(p.y<-.23&&tunnelAt(level,p.x,p.z))route='地下通道'

@@ -31,6 +31,36 @@ const [html,game]=await Promise.all([readFile('index.html','utf8'),readFile('src
 // Only the measured build has these inspection and round-ending hooks.
 // An optional probe can instrument individual browser tests.
 function hooks(){
+  // Pace only the game's animation callback, using real elapsed browser
+  // time. Control messages and the authoritative 60 Hz timer are independent.
+  window.paceGame=hz=>{
+    const clock=()=>performance.now()
+    const raf=requestAnimationFrame.bind(window),cancel=cancelAnimationFrame.bind(window)
+    const channel=new MessageChannel(),period=1000/hz
+    let ticket=0,pending,when=clock()
+    function next(n){
+      if(pending!==n)return
+      const ms=clock(),left=when-ms
+      if(left>4)return setTimeout(()=>next(n),left-2)
+      if(left>0)return channel.port2.postMessage(n)
+      when=(ms-when>period?ms:when)+period
+      pending=null
+      run(ms)
+    }
+    channel.port1.onmessage=e=>next(e.data)
+    window.requestAnimationFrame=fn=>{
+      if(fn!==run)return raf(fn)
+      pending=--ticket
+      channel.port2.postMessage(pending)
+      return pending
+    }
+    window.cancelAnimationFrame=n=>{
+      if(n>0)return cancel(n)
+      if(n===pending)pending=null
+    }
+    cancel(frame)
+    frame=requestAnimationFrame(run)
+  }
   window.peerStatus=()=>({
     playing,waiting,paused,id:myId,tick:state?.tick,game:gameId,
     referee:state?.referee,owns:!!roomLink?.room,peers:roomLink?.mesh.links.size,

@@ -8,7 +8,9 @@ const ageLimit=Math.ceil(.35/STEP),capacity=ageLimit+maxPoseSpan+1
 const history=new WeakMap()
 export const forgetPose=p=>history.delete(p)
 export function rememberPose(p,tick){
-  if(p.hp<=0)return
+  // Preserve the intermediate contact pose if a moving cabin carries
+  // the player for another step before the death is broadcast.
+  if(p.hp<=0&&p.fall?.tick!==tick)return
   let frames=history.get(p)
   if(!frames)history.set(p,frames=new Array(capacity))
   const index=tick%capacity

@@ -1,6 +1,6 @@
 {
   "name": "breakline-arena",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "test:lifts": "node --test tests/indoor.test.js tests/lifts.test.js && node tests/browser/indoor-touch.mjs && node tests/browser/p2p-lifts.mjs && node tests/browser/p2p-atria.mjs",
     "test:maps-p2p": "node tests/browser/p2p-maps.mjs",
     "test:respawn": "node --test tests/respawn.test.js tests/combat-timing.test.js tests/streak.test.js && node tests/browser/p2p-respawn.mjs",
+    "test:indoor-sync": "node --test tests/indoor-sync.test.js && node tests/browser/p2p-indoor-sync.mjs",
     "test:supplies": "node --test tests/supplies.test.js tests/supply-layout.test.js tests/supply-lan.test.js && node tests/browser/supplies.mjs",
     "test:bounce": "node --test tests/bounce.test.js tests/impact-audio.test.js tests/supply-lan.test.js && node tests/browser/bounce.mjs",
     "test:ricochet": "node --test tests/ricochet.test.js tests/combat.test.js tests/modules-lan.test.js tests/impact-audio.test.js && node tests/browser/ricochet.mjs",

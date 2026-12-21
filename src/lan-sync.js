@@ -1,7 +1,8 @@
 import {STEP} from './match.js'
-import {interpolateLifts} from './lifts.js'
+import {inCabin,interpolateLifts} from './lifts.js'
+import {getMap} from './maps.js'
 import {current} from './gear.js'
-import {RESPAWN} from './rules.js'
+import {RESPAWN,SPAWN_PROTECTION} from './rules.js'
 import {flightPosition,pulsePosition,SMOKE_SECONDS,EXPLOSION_SECONDS} from './utility.js'
 import {maxPoseSpan,positionAt,blindAt} from './throw-pose.js'
 
@@ -20,24 +21,46 @@ function movement(a,b,t,span,samples){
   return {...positionAt(left,right,f),vy:mix(left.vy,right.vy,f),grounded:left.grounded,moving:left.moving}
 }
 
-// A life carries one pulse. Its owner cannot fire the replacement weapon
-// during the flight. Keep the complete multi-target award on the same
-// side of impact as the shockwave, even if the owner falls later.
-function pulseStats(players,a,b,e,pending){
-  const p=players[e.id],source=(pending?a:b).players[e.id]
+// A body is transported until the exact respawn tick. During the last
+// interval the newer packet can already describe a different life, so
+// use the cabin in the frame which supplied this particular fall.
+function carriedFall(p,source,lifts){
+  if(!p.fall||!lifts||!source.lifts)return p
+  const shafts=getMap(source.mapId).shafts
+  const i=shafts?.findIndex((s,i)=>inCabin(s,source.lifts[i],p))
+  if(!(i>=0))return p
+  const dy=lifts[i].y-source.lifts[i].y
+  return dy?{...p,y:p.y+dy,fall:{...p.fall,floor:p.fall.floor+dy}}:p
+}
+
+// Rebuild the shooter's totals from confirmed hits within this interval.
+// A packet may include hits on several targets or the shooter's own fall.
+function hitStats(players,a,e,pending,seen){
+  const p=players[e.id],source=a.players[e.id]
   if(!p||!source||p.seat!==e.seat||p.life!==e.life||source.seat!==e.seat||source.life!==e.life)return
-  const {damage,kills,bestStreak,bonusPoints}=source
-  const streak=p.hp<=0?0:pending?source.streak:e.streak
-  if(p.damage!==damage||p.streak!==streak)
-    players[e.id]={...p,damage,kills,bestStreak,bonusPoints,streak}
+  const prev=seen.has(e.id)?p:source
+  seen.add(e.id)
+  const kill=!pending&&e.kill
+  const streak=p.hp<=0?0:pending?prev.streak:e.streak
+  players[e.id]={...p,damage:prev.damage+(pending?0:e.amount),kills:prev.kills+Number(kill),
+    critical:prev.critical+Number(kill&&e.critical),bonusPoints:prev.bonusPoints+(pending?0:e.bonus),
+    streak,bestStreak:Math.max(prev.bestStreak,kill?e.streak:0),roundBest:Math.max(prev.roundBest,kill?e.streak:0)}
 }
 
 function playerPose(a,b,t,tick,lag,elapsed,span,samples,motion){
   // Never blend two people sharing a slot, two lives, a teleport or a fall.
   if(!a||a.seat!==b.seat)return b
   if(a.life!==b.life){
-    if(a.hp<=0&&b.hp>0&&tick<b.spawnTick)return {...a,spawnIn:(b.spawnTick-tick)*STEP}
-    return b
+    if(a.hp>0||b.hp<=0||!b.spawnTick)return b
+    if(tick<b.spawnTick)return {...a,spawnIn:(b.spawnTick-tick)*STEP}
+    // Only interpolate movement within the new life, even when a bot
+    // starts walking on the very next step after a random respawn.
+    const since=tick-b.spawnTick
+    span=Math.round(since+lag/STEP)
+    if(!span||!b.spawnOrigin)return b
+    t=since/span
+    elapsed=since*STEP
+    a={...b,...b.spawnOrigin,...samples?.[span-1],vy:0,grounded:true,moving:0,shield:SPAWN_PROTECTION}
   }
   if(a.hp<=0&&b.hp<=0)return {...b,spawnIn:mix(a.spawnIn,b.spawnIn,t)}
   if(a.hp>0&&b.hp<=0&&b.fall?.tick!==undefined){
@@ -53,6 +76,8 @@ function playerPose(a,b,t,tick,lag,elapsed,span,samples,motion){
   const pose={...b,...movement(a,b,t,span,motion),yaw:left.yaw+(recorded?turn:Math.atan2(Math.sin(turn),Math.cos(turn)))*f,
     pitch:mix(left.pitch,right.pitch,f),aim:recorded?left.aim:b.aim,
     recoilX:mix(left.recoilX,right.recoilX,f),recoilY:mix(left.recoilY,right.recoilY,f)}
+  if(a.shield>0&&Math.abs(b.shield-Math.max(0,a.shield-span*STEP))<1e-8)
+    pose.shield=a.shield>elapsed+1e-9?a.shield-elapsed:0
   // Align both views and the magazine counter with the actual reload
   // interval, even when a broadcast straddles its start or completion.
   if(b.reload>0){
@@ -129,7 +154,7 @@ function effectsAt(a,b,tick,t,lag){
 export class RoomTimeline{
   reset(){
     this.previous=this.latest=null
-    this.pulseHits=[]
+    this.hits=[]
     this.unseen=new Map()
     this.lastTick=this.lastSeq=0
   }
@@ -157,7 +182,7 @@ export class RoomTimeline{
       return true
     })
     // Game event playback empties state.events before the next render.
-    this.pulseHits=this.previous?state.events.filter(e=>e.type==='hit'&&e.weapon==='orb'):[]
+    this.hits=this.previous?state.events.filter(e=>e.type==='hit'&&e.tick>p.tick):[]
     for(const e of state.events){
       if(e.type!=='effect'||!Object.hasOwn(EXPLOSION_SECONDS,e.weapon)||state.intermission||state.finished||
           !Number.isSafeInteger(e.projectile)||!Number.isSafeInteger(e.tick)||(state.tick-e.tick)*STEP>blastTimeout(e))continue
@@ -211,9 +236,16 @@ export class RoomTimeline{
     if(tick===b.tick)return b
     const t=(tick-a.tick)/span,lag=(b.tick-tick)*STEP
     const effects=effectsAt(a,b,tick,t,lag)
+    let lifts=b.lifts
+    if(a.lifts&&b.lifts){
+      const {left,right,f}=b.liftSamples?.length>=span-1?
+        adjacent(a.lifts,b.lifts,t,span,b.liftSamples):{left:a.lifts,right:b.lifts,f:t}
+      lifts=interpolateLifts(left,right,f)
+    }
     const pendingFlash=b.explosions.some(e=>e.kind==='flash'&&e.tick>tick)
     const players=b.players.map((p,i)=>{
       const old=a.players[i],pose=playerPose(old,p,t,tick,lag,(tick-a.tick)*STEP,span,b.aimSamples?.[i],b.motionSamples?.[i])
+      if(pose.hp<=0)return carriedFall(pose,pose.life===p.life?b:a,lifts)
       if(!old||old.seat!==p.seat||old.life!==p.life||old.hp<=0||p.hp<=0||!(old.blind||p.blind))return pose
       // A burst or its expiry may occur halfway between two packets.
       // Count time from the active side instead of stretching it to fill
@@ -221,12 +253,13 @@ export class RoomTimeline{
       return {...pose,blind:blindAt(old,p,(tick-a.tick)*STEP,lag,pendingFlash)}
     })
     let score=b.score
-    // Sample the combat results at the same instant as the wave. Living
+    // Sample combat results at the same instant as the impact. Living
     // poses start with the new snapshot. Just before a fall, playerPose
     // instead starts with the old snapshot, so apply earlier hits forward.
-    for(const e of this.pulseHits){
+    const shooters=this.hits.length?new Set():null
+    for(const e of this.hits){
       const pending=e.tick>tick
-      pulseStats(players,a,b,e,pending)
+      hitStats(players,a,e,pending,shooters)
       const victim=players[e.to]
       if(!victim||victim.life!==e.toLife||victim.seat!==e.toSeat)continue
       if(pending){
@@ -241,6 +274,6 @@ export class RoomTimeline{
     }
     // The throw validator must use the same two positions as the guide.
     const poseFrom=b.motionSamples?Math.floor(tick):a.tick,poseTo=b.motionSamples?Math.ceil(tick):b.tick
-    return {...b,...effects,tick,poseFrom,poseTo,players,score,lifts:interpolateLifts(a.lifts,b.lifts,t),bursts:effects.explosions.filter(e=>e.kind==='flash')}
+    return {...b,...effects,tick,poseFrom,poseTo,players,score,lifts,bursts:effects.explosions.filter(e=>e.kind==='flash')}
   }
 }

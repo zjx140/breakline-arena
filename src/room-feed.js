@@ -5,7 +5,9 @@ import {STEP} from './match.js'
 // queue of obsolete positions. Keep only one bounded history per room.
 const HISTORY_TICKS=Math.ceil(3.2/STEP)
 const MAX_EVENTS=1024
-export const BACKLOG_BYTES=200000
+// Limit reliable-channel backlog to a few world snapshots. Large queues
+// preserve old positions at the expense of timely landings and respawns.
+export const BACKLOG_BYTES=48*1024
 
 export class RoomFeed{
   frame=0
@@ -15,6 +17,8 @@ export class RoomFeed{
   }
   capture(sim){
     const state=sim.snapshot()
+    const prior=this.state?.tick??state.tick
+    this.span=state.tick-prior
     state.frame=++this.frame
     if(state.round!==this.round){
       this.round=state.round
@@ -26,14 +30,15 @@ export class RoomFeed{
     if(trim)this.history.splice(0,trim)
     this.state=state
     this.transition=state.events.some(e=>e.type==='throw'||e.type==='effect'||e.type==='streak'||
-      (e.type==='shot'&&e.weapon==='orb'))
+      (e.type==='shot'&&e.weapon==='orb')||(e.type==='hit'&&e.kill))||
+      state.players.some(p=>p.spawnTick>prior&&p.life>1)
     this.payload=null
     this.lastEvent=sim.eventSeq
   }
   packet(peer,bufferedAmount){
     const s=this.state
     const boundary=s.finished||peer.round!==s.round||peer.between!==!!s.intermission
-    // Reserve limited headroom for short-lived effects. A stalled socket
+    // Reserve limited headroom for life changes and short-lived effects. A stalled socket
     // must not build an unlimited queue or slow down other connections.
     const limit=this.transition?BACKLOG_BYTES*2:BACKLOG_BYTES
     if(bufferedAmount>=limit&&!boundary)return null
@@ -45,7 +50,15 @@ export class RoomFeed{
       const traces=peer.frame?[]:this.history.filter(e=>e.seq<=peer.after&&e.type==='shot'&&e.paths)
       result=JSON.stringify({...s,events,traces})
     }else{
-      result=this.payload??=JSON.stringify(s)
+      if(!this.payload){
+        // Ordered peers with consecutive broadcasts need only the one
+        // intermediate step. Keep the full history for catch-up above.
+        const current=s.lifts&&this.span===2?{...s,
+          motionSamples:s.motionSamples?.map(samples=>samples?.slice(0,1)),
+          liftSamples:s.liftSamples?.slice(0,1)}:s
+        this.payload=JSON.stringify(current)
+      }
+      result=this.payload
     }
     peer.frame=s.frame
     peer.after=this.lastEvent

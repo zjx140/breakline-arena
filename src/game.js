@@ -36,7 +36,7 @@ function resetLook(){
   lookSession++
 }
 const timeline=new RoomTimeline()
-const pulseFeedback=[]
+const hitFeedback=[]
 let localBook,roomBook,waitingOrder,heldLife,lastBalance,order=0
 let gameId
 function shopContext(inMatch=true){
@@ -131,7 +131,7 @@ function unlock(){
 }
 function pause(forGear=false) {
   if(!playing||paused)return
-  pulseFeedback.length=0
+  hitFeedback.length=0
   paused=true;clearInput();unlock()
   syncHearing()
   if(socket&&me)send({type:'input',round:state.round,life:me.life,...input()})
@@ -354,7 +354,7 @@ function begin(){
 }
 function clearRound(){
   activeRound=0
-  pulseFeedback.length=0
+  hitFeedback.length=0
   resultCue()
   $('roundBreak').hidden=$('roundStatus').hidden=true
   $('roundBreak').replaceChildren()
@@ -363,7 +363,7 @@ function clearRound(){
 function syncRound(){
   const panel=$('roundBreak')
   if(state.round!==activeRound){
-    pulseFeedback.length=0
+    hitFeedback.length=0
     if(activeRound){
       clearInput()
       resetHud()
@@ -390,7 +390,7 @@ function syncRound(){
     // The last broadcast can contain live shots as well as silent history.
     // Play those shots once before showing the intermission.
     presentEvents(true)
-    pulseFeedback.length=0
+    hitFeedback.length=0
     view.reset()
     const outcome=outcomeFor(state.score,me.team)
     panel.dataset.result=outcome
@@ -450,8 +450,8 @@ function presentEvents(closing=false){
   for(const e of state.traces||[])view.shot(state.players[e.id],e,false,e.tick*STEP,true)
   for(const e of state.events){
     if(closing&&(e.type!=='shot'||!e.paths))continue
-    if((e.type==='hit'||e.type==='streak')&&e.weapon==='orb'&&state.frame&&timeline.previous&&!paused){
-      pulseFeedback.push(e)
+    if((e.type==='hit'||e.type==='streak')&&state.frame&&timeline.previous&&!paused){
+      hitFeedback.push(e)
       continue
     }
     const elapsed=state.frame?(state.tick-e.tick)*STEP:0
@@ -503,7 +503,7 @@ function showResults(){
     players:scorecard(state.players),finished:true,gameId}
   timeline.reset()
   view.reset()
-  pulseFeedback.length=0
+  hitFeedback.length=0
   sim=state=me=simClock=waitingOrder=displayedThrow=toss=null
   finish(result,result.players[myId])
   localBook=roomBook=null
@@ -554,7 +554,7 @@ function run(ms){
     if(!state.intermission){
       const shown=timeline.sample(ms)??state
       const player=shown.players[myId]
-      while(pulseFeedback.length&&pulseFeedback[0].tick<=shown.tick)onEvent(pulseFeedback.shift(),shown,player,view)
+      while(hitFeedback.length&&hitFeedback[0].tick<=shown.tick)onEvent(hitFeedback.shift(),shown,player,view)
       const mode=slot===player.slot&&player.hp>0?throwMode():null
       const vision=view.draw(shown,player,dt,yaw,pitch,mode)
       // Keep the exact pose and aim represented by the last drawn guide.

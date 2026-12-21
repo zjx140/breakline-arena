@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {build} from 'esbuild'
 import {chromium} from 'playwright-core'
+import {maps as expectedMaps} from '../../src/maps.js'
 
 // Inspect actual Three.js transforms on two independently rendered views.
 // One sees slot 1 as a teammate at 120 Hz, the other as an opponent at 30 Hz.
@@ -131,7 +132,7 @@ try{
   await page.setContent('<canvas id="mini" width="330" height="310"></canvas><div id="names"></div><div id="zoom"></div>')
   await page.addScriptTag({content:source.outputFiles[0].text})
   const result=await page.evaluate(()=>window.verify())
-  assert.equal(result.length,5)
+  assert.deepEqual(result.map(row=>row.level),expectedMaps.map(level=>level.id))
   assert.deepEqual(errors,[])
   console.log('30/120 Hz: actual ally/opponent transforms, world pickups, launch point and flight rotation matched',result)
 }finally{await browser.close()}

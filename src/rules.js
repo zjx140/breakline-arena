@@ -1,7 +1,7 @@
 // Shared simulation clock for match rules and trajectory previews.
 export const STEP=1/60
 export const TEAM_POINTS=3600
-export const MAX_HP=100, RESPAWN=3, LOW_HP=25
+export const MAX_HP=100, RESPAWN=3, SPAWN_PROTECTION=2, LOW_HP=25
 export const REJOIN_SECONDS=60
 export const STREAK_START=3, STREAK_CAP=10
 export const DEFAULT_BONUS=Object.freeze({base:10,step:5})

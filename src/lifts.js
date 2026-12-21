@@ -95,6 +95,12 @@ export function liftAccess(level,cars,p){
   }
 }
 
+// Riders see the nearest stop on the indicator, the route hint and the
+// minimap. On foot, keep the current floor until reaching the landing.
+export function displayFloor(level,p,access=liftAccess(level,level.cars,p)){
+  return access?.inside?Math.round(access.car.y/FLOOR):storey(level,p.y)
+}
+
 // Button centres match the physical panel and work with either approach
 // direction. Keyboard and touch also have accessible contextual controls.
 export function aimedButton(level,access,p,yaw,pitch){
@@ -141,12 +147,13 @@ function beginTravel(car){
   car.phase='moving'
   car.time=0
 }
+export function inCabin(s,c,o){
+  const {u,v}=liftLocal(s,o)
+  return Math.abs(u)<=1.98&&Math.abs(v)<=1.98&&o.y>=c.y-.001&&o.y<c.y+CLEAR
+}
 function ride(s,c,match,dy){
   if(!dy)return
-  const inside=o=>{
-    const {u,v}=liftLocal(s,o)
-    return Math.abs(u)<=1.98&&Math.abs(v)<=1.98&&o.y>=c.y-.001&&o.y<c.y+CLEAR
-  }
+  const inside=o=>inCabin(s,c,o)
   for(const p of match.players)if(inside(p)){
     p.y+=dy
     if(p.fall)p.fall.floor+=dy
@@ -196,10 +203,13 @@ export function advanceLifts(match,dt){
   syncLifts(level,lifts)
 }
 export function interpolateLifts(previous,current,t){
-  if(!previous||!current)return current
+  if(!previous||!current||t>=1)return current
+  if(t<=0)return previous
   return current.map((c,i)=>{
     const a=previous[i]
     if(!a)return c
-    return {...c,y:a.y+(c.y-a.y)*t,door:a.door+(c.door-a.door)*t}
+    // The destination and phase change on a simulation boundary. Taking
+    // them early can show a moving car with its doors still open.
+    return {...a,y:a.y+(c.y-a.y)*t,door:a.door+(c.door-a.door)*t}
   })
 }

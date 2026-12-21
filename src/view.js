@@ -3,7 +3,7 @@ import {buildArena} from './arena.js'
 import {buildLandscape} from './landscape.js'
 import {buildTravel} from './travel.js'
 import {getMap} from './maps.js'
-import {movingLevel,syncLifts,FLOOR} from './lifts.js'
+import {movingLevel,syncLifts,FLOOR,displayFloor} from './lifts.js'
 import {chart,drawSupplies} from './chart.js'
 import {PickupView} from './pickup-view.js'
 import {UtilityView,DazePass,flashFrame} from './utility-view.js'
@@ -159,7 +159,9 @@ export class View {
     camera.position.set(me.x,me.y+1.58+bob,me.z)
     const own=this.actors[me.id]
     if(me.hp<=0){
-      if(own.fall?.life!==me.life)own.fall=me.fall??planFall(me,true,state.players,this.level)
+      // A network frame replaces the fall plan as the cabin moves. Cache
+      // only the fallback for snapshots without an authoritative plan.
+      if(me.fall||own.fall?.life!==me.life)own.fall=me.fall??planFall(me,true,state.players,this.level)
       fallCamera(camera,me,own.fall,RESPAWN-me.spawnIn)
     }
     camera.updateMatrixWorld()
@@ -178,7 +180,7 @@ export class View {
       const pos=a.position
       let airborne=!p.grounded
       if(dead){
-        if(obj.fall?.life!==p.life)obj.fall=p.fall??planFall(p,false,state.players,this.level)
+        if(p.fall||obj.fall?.life!==p.life)obj.fall=p.fall??planFall(p,false,state.players,this.level)
         const plan=obj.fall
         const k=smoothstep(age,.01,.46)
         const y=Math.max(plan.floor,p.y+p.vy*age-11*age*age)
@@ -250,9 +252,10 @@ export class View {
   }
   radar(state,me,yaw) {
     const c=$('mini').getContext('2d')
-    chart(c,this.level,false,me.y<-.25,me.y,state.lifts)
-    const sameLayer=a=>this.level.floors?a.filter(q=>Math.abs(q.y-me.y)<FLOOR*.55):a
-    drawSupplies(c,sameLayer(state.stations),sameLayer(state.loot),me.y,state.clouds)
+    const y=this.level.floors?displayFloor(this.level,me)*FLOOR:me.y
+    chart(c,this.level,false,me.y<-.25,y,state.lifts)
+    const sameLayer=a=>this.level.floors?a.filter(q=>Math.abs(q.y-y)<FLOOR*.55):a
+    drawSupplies(c,sameLayer(state.stations),sameLayer(state.loot),y,state.clouds)
     for(const p of state.players){
       if(p.hp<=0||p===me||(p.team!==me.team&&!this.actors[p.id].seen))continue
       c.beginPath()

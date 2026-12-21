@@ -11,7 +11,7 @@ import {launch,launchPulse,advanceEffects,advancePulses,fadeExplosions,flashAim,
 import {rememberPose,forgetPose,recentAim,recentMotion,maxPoseSpan,readThrowFrame,throwOrigin} from './throw-pose.js'
 import {reflectionPath} from './ricochet.js'
 import {botInput,forgetBot} from './bots.js'
-import {STEP,TEAM_POINTS,MAX_HP,armorFor,RESPAWN,resolveDamage,bonusSettings,streakBonus,STREAK_CAP,STREAK_START} from './rules.js'
+import {STEP,TEAM_POINTS,MAX_HP,armorFor,RESPAWN,SPAWN_PROTECTION,resolveDamage,bonusSettings,streakBonus,STREAK_CAP,STREAK_START} from './rules.js'
 import {roundCount,ROUND_SECONDS,INTERMISSION} from './rounds.js'
 import {RoundBook,SHOP_SECONDS,teamIncome} from './economy.js'
 import {roundResult,scorecard} from './settlement.js'
@@ -57,7 +57,7 @@ function spawn(p,place,spawnTick=0) {
   const {x,z,y=0,yaw=spawnYaw(p)}=place
   Object.assign(p,{x,y,z,spawnOrigin:{x,y,z},next:null,hp:MAX_HP,armor:armorFor(p.armorTier).capacity,vy:0,yaw,pitch:0,slot:0,reload:0,cooldown:0,heat:0,
     recoilX:0,recoilY:0,press:0,held:false,single:false,climbing:0,detach:0,
-    blind:0,queuedThrow:false,shield:2,spawnIn:0,spawnTick,fall:null,shopping:false,shopTime:0,aim:false,moving:0,streak:0,swap:0, grounded:true, life:(p.life||0)+1})
+    blind:0,queuedThrow:false,shield:SPAWN_PROTECTION,spawnIn:0,spawnTick,fall:null,shopping:false,shopTime:0,aim:false,moving:0,streak:0,swap:0, grounded:true, life:(p.life||0)+1})
   p.ammo=gearList(p).map(k=>equipment[k].limited?0:equipment[k].clip)
   p.reserve=gearList(p).map(k=>equipment[k].reserve)
 }
@@ -171,6 +171,7 @@ export class Match {
     this.time=DURATION
     this.score=[TEAM_POINTS,TEAM_POINTS]
     this.lifts=freshLifts(this.level)
+    this.liftHistory=this.lifts?[]:undefined
     syncLifts(this.level,this.lifts)
     this.supplies=new Supplies(this.level,random)
     this.projectiles=[]
@@ -312,8 +313,12 @@ export class Match {
     const restocks=this.supplies.waiting.map(({item,remaining})=>({id:item.id,zone:item.zone,source:item.source,remaining}))
     const aimSamples=players.map(p=>recentAim(p,this.tickNumber))
     const nearPulse=pulses.length||explosions.some(e=>e.kind==='orb'&&this.tickNumber-e.tick<maxPoseSpan)
-    const motionSamples=nearPulse?players.map(p=>recentMotion(p,this.tickNumber)):undefined
-    return {mapId:this.mapId,difficulty:this.difficulty,bonusRule:this.bonusRule,players,aimSamples,motionSamples,time,score,finished,round,roundCount,rounds:rounds.slice(),
+    // A 30 Hz broadcast can straddle a stair landing, a direction change
+    // or a lift stop. Sample both the passenger and the car at 60 Hz.
+    const motionSamples=nearPulse||this.lifts?players.map(p=>recentMotion(p,this.tickNumber)):undefined
+    const liftSamples=this.liftHistory?.some(cars=>cars.some(c=>c.phase!=='idle'||c.queue.length))?
+      this.liftHistory.slice(1):undefined
+    return {mapId:this.mapId,difficulty:this.difficulty,bonusRule:this.bonusRule,players,aimSamples,motionSamples,liftSamples,time,score,finished,round,roundCount,rounds:rounds.slice(),
       tick:this.tickNumber,intermission,lifts:this.lifts,stations,loot,restocks,projectiles,pulses,clouds,bursts,explosions,events:this.events.splice(0)}
   }
   tick(dt=STEP) {
@@ -364,6 +369,10 @@ export class Match {
     }
     // Resolve the wave against one completed movement step for both teams.
     advancePulses(this,dt)
+    if(this.lifts){
+      this.liftHistory.unshift(this.lifts.map(c=>({...c,queue:c.queue.slice()})))
+      if(this.liftHistory.length>maxPoseSpan)this.liftHistory.pop()
+    }
     if(this.time===0||this.score.includes(0)){
       this.pulses.length=0
       const income=teamIncome(this.score)
