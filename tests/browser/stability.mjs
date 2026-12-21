@@ -133,7 +133,23 @@ try{
     ['canyon',[-8,5.8,0,7,4,0]],
     ['garden',[-16,5.38,12,0,3,0]],
     ['glacier',[-1,5.18,7,10,3,0]],
-    ['neon',[8,1.58,0,-4,3,0]]
+    ['neon',[8,1.58,0,-4,3,0]],
+    ['foundry',[-9,1.58,16,-9,3,5]],
+    ['foundry',[0,1.58,21,0,1.4,0]],
+    ['lagoon',[0,1.58,21,-4,2.5,0]],
+    ['lagoon',[-15,2.94,0,-6,3.7,0]],
+    ['canopy',[1,5.58,-4,-11,5,-4]],
+    ['canopy',[6,-1.77,4,6,-1,13]],
+    ['citadel',[14,7.6,19,-4,2.5,0]],
+    ['citadel',[0,1.58,21,0,1,0]],
+    ['orbital',[6,1.58,21,3,4,0]],
+    ['orbital',[0,6,4,4,6,-2]],
+    ['mall',[0,1.58,18.4,0,1.6,12]],
+    ['mall',[-7,11,6,5,8.8,-6]],
+    ['residence',[-16.75,6.25,15.16,-16.34,5.64,8.8]],
+    ['library',[0,10.78,6.01,0,1.45,-3]],
+    ['hotel',[-7.4,6.5,5.3,-13,5,-6]],
+    ['station',[-17.95,2.25,18.22,-19.5,1.54,3.65]]
   ]
   for(const args of poses){
     const metrics=await p.evaluate(args=>probe(...args),args)
@@ -153,5 +169,5 @@ try{
   const live=await p.evaluate(()=>window.live())
   assert.ok(live.motion>1000&&live.wall===0,JSON.stringify(live))
   assert.deepEqual(errors,[])
-  console.log('Five maps, depth seams, fixed camera, subpixel motion, shadows, smoke, recovery and live wall checks passed',live)
+  console.log('All maps, depth seams, fixed camera, subpixel motion, shadows, smoke, recovery and live wall checks passed',live)
 }finally{await browser.close()}

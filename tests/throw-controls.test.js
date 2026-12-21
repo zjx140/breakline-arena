@@ -112,7 +112,7 @@ test('wrong slots, switching away, death and malicious modes never bypass invent
     assert.ok(Number.isFinite(toss.yaw))
   }
 })
-test('predictions match actual contacts and bursts across five maps, including steep, sideways and dazed throws',()=>{
+test('predictions match actual contacts and bursts across all maps, including steep, sideways and dazed throws',()=>{
   for(const map of maps){
     const m=new Match(1,map.id),p=m.join({})
     for(const kind of kinds)for(const mode of modes)for(const [yaw,pitch] of [[0,0],[-1.12,.55],[.75,-.39],[Math.PI,1.45],[1.54,-1.4]]){

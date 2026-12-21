@@ -25,7 +25,7 @@ test('all six throws retain distance, full path, bounces and endpoint through fi
   assert.equal(count,576)
 })
 
-test('all five maps, soft ground, crates, hard surfaces, tunnel ceilings and both ramp axes stay frame independent',()=>{
+test('all maps, soft ground, crates, hard surfaces, tunnel ceilings and both ramp axes stay frame independent',()=>{
   const locations=[
     ...maps.map(m=>({map:m.id,x:m.spawns[0][0].x,z:m.spawns[0][0].z})),
     {map:'harbor',x:10,z:19},

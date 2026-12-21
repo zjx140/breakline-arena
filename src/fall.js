@@ -1,4 +1,5 @@
 import {groundHeight,floorAt,overlaps} from './terrain.js'
+import {ascentHeight} from './ascents.js'
 import {HALF_X,HALF_Z} from './level.js'
 import {maps} from './maps.js'
 
@@ -12,6 +13,7 @@ function room(x,z,y,angle,length,r,level,body=false) {
     const X=x+d*dx, Z=z+d*dz
     if(Math.abs(X)>HALF_X-r||Math.abs(Z)>HALF_Z-r-.12||
       level.solids.some(b=>b.h>y&&(b.bottom??0)<=y&&overlaps(b,X,Z,r))||
+      (y>=0&&level.ramps?.some(a=>overlaps(a,X,Z,r)&&ascentHeight(a,X,Z)>y))||
       (body&&Math.abs(floorAt(level,X,Z,y,0)-y)>.48)||
       (!body&&y<0&&groundHeight(level,X,Z,y)>y-.14))return d-.1
   }
@@ -21,7 +23,7 @@ function room(x,z,y,angle,length,r,level,body=false) {
 // Select a clear resting direction. A character jumping in the open drops
 // onto the quay, while one standing on a narrow barrier falls along its top.
 export function planFall(p, self=false, players=[],level=maps[0]) {
-  const wall=level.boxes.find(b=>b.kind==='wall'&&b.h<=p.y+.001&&overlaps(b,p.x,p.z,.35))
+  const wall=level.boxes.find(b=>b.kind==='wall'&&b.h<=1&&b.h<=p.y+.001&&overlaps(b,p.x,p.z,.35))
   const floor=floorAt(level,p.x,p.z,p.y)
   const yaw=p.yaw+p.recoilX, side=(p.id+p.life)%2?1:-1
   let x=p.x,z=p.z,turn=0

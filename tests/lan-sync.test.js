@@ -84,7 +84,7 @@ test('three observers agree on every moving actor, station, item, restock, trans
     const {m,advance,capture}=room(level.id)
     const [a,b,,,,enemy]=m.players
     const initial=capture()
-    assert.equal(initial.loot.length,18)
+    assert.equal(initial.loot.length,level.floors?12+4*level.floors.length:18)
     for(const p of [a,b,enemy])m.inputs[p.id]=inputFor(p,{x:p.team?-.7:.4,z:p.team?.7:-.5,jump:p===b,yaw:p.id*.2,pitch:-.3})
     advance(4)
     const moving=capture()
@@ -404,10 +404,10 @@ test('a fallen pose stays fixed across late joins, resets on respawn and is not 
   assert.equal(capture().players[5].fall,null)
 })
 
-test('five maps keep six utility flights and four simultaneous pulses separate through every transition',()=>{
+test('all maps keep six utility flights and four simultaneous pulses separate through every transition',()=>{
   for(const {id} of maps){
     const {m,advance,capture,clients,feed,read}=room(id)
-    const charges=m.loot.filter(item=>item.source==='limited')
+    const charges=m.loot.filter(item=>item.source==='limited').slice(0,6)
     const kinds=new Map(),seen=new Set()
     for(const [i,p] of m.players.entries()){
       if(i<charges.length){
@@ -418,7 +418,7 @@ test('five maps keep six utility flights and four simultaneous pulses separate t
       m.inputs[p.id]=inputFor(p,{slot:p.slot,fire:true,press:1,pitch:p.pitch})
     }
     const ready=capture()
-    assert.equal(ready.loot.filter(d=>d.source==='limited').length,0)
+    assert.equal(ready.loot.filter(d=>d.source==='limited').length,m.level.floors?4*m.level.floors.length-6:0)
     advance(1)
     const start=capture()
     assert.equal(start.projectiles.length,6)

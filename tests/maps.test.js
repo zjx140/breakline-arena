@@ -14,21 +14,23 @@ function intersections(a,b){
   return Math.abs(a.x-b.x)<(a.w+b.w)/2-1e-6&&Math.abs(a.z-b.z)<(a.d+b.d)/2-1e-6
 }
 
-test('five distinct layouts including the multilevel harbor and safe fallback',()=>{
-  assert.deepEqual(maps.map(m=>m.id),['harbor','canyon','glacier','garden','neon'])
-  assert.equal(new Set(maps.map(m=>JSON.stringify(m.boxes))).size,5)
+test('fifteen distinct layouts including the multilevel harbor and safe fallback',()=>{
+  assert.deepEqual(maps.map(m=>m.id),['harbor','canyon','glacier','garden','neon','foundry','lagoon','canopy','citadel','orbital',
+    'mall','residence','library','hotel','station'])
+  assert.equal(new Set(maps.map(m=>JSON.stringify(m.boxes))).size,15)
   assert.equal(getMap('toString'),maps[0])
   assert.equal(getMap({id:'neon'}),maps[0])
   assert.equal(new Match(2,'unknown').snapshot().mapId,'harbor')
   assert.equal(maps[0].tunnels.length,1)
   assert.equal(maps[0].ladders.length,4)
-  assert.equal(maps.flatMap(m=>m.tunnels).length,6)
-  assert.equal(maps.flatMap(m=>m.ladders).length,21)
+  assert.equal(maps.flatMap(m=>m.tunnels).length,19)
+  assert.equal(maps.flatMap(m=>m.ladders).length,43)
 })
 
 for(const m of maps){
   test(m.id+' · geometry and all spawns, ladder approaches and portals are linked by walkable ground',()=>{
     const obstacles=m.boxes.filter(b=>b.bottom<1.86)
+    obstacles.push(...m.ascents.filter(a=>a.bottom===0))
     const goals=m.spawns.flat().map(({x,z})=>[x,z])
     assert.equal(goals.length,10)
     let surfaceArea=0
@@ -58,6 +60,7 @@ for(const m of maps){
     }
     for(const [x,z] of goals)assert.ok(seen.has(key(Math.round(x*2),Math.round(z*2))),m.name+' unreachable '+x+','+z)
   })
+  if(m.floors)continue // Stacked stairs, atria and moving floors are covered by lifts.test.js.
   test(m.id+' · every ladder supports hanging, ascent, dismount and return to ground',()=>{
     for(const [index,l] of m.ladders.entries()){
       const passing=player(m,l.x+l.dx*.37+l.dz*.7,l.z+l.dz*.37-l.dx*.7)

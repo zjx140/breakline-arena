@@ -1,8 +1,10 @@
 import * as T from 'three'
 import {canvas,texture,randomSource} from './arena.js'
+import {districts,planet,paving} from './district-themes.js'
 
 const tau=Math.PI*2
 const palettes={
+  ...districts,
   canyon:  {sky:['#ffdc97','#78cbda','#276399'],fog:0xffcca0,density:.011,ambient:[0xfff4dd,0xffcbaf,1.78],sun:[0xffebc9,2.81,26,29,15]},
   glacier: {sky:['#d8efff','#407ac0','#262267'],fog:0xb9e4ff,density:.010,ambient:[0xc5dcff,0xabcaf5,2.14],sun:[0xffe4ec,2.05,-24,24,15]},
   garden:  {sky:['#fff7db','#72d2f0','#338edc'],fog:0xb0ded2,density:.013,ambient:[0xfffeed,0xffe9be,1.68],sun:[0xffedc9,2.63,24,35,14]},
@@ -16,12 +18,13 @@ function panorama(id){
   const grad=ctx.createLinearGradient(0,h,0,0)
   grad.addColorStop(0,sky[0]); grad.addColorStop(id==='neon'?.22:.29,sky[1]); grad.addColorStop(.90,sky[2])
   ctx.fillStyle=grad;ctx.fillRect(0,0,w,h)
-  if(id==='glacier'||id==='neon'){
+  if(id==='glacier'||id==='neon'||id==='orbital'){
     for(let i=0;i<1250;i++){
       ctx.fillStyle='rgba(225,253,255,'+(.15+rand()*.65)+')'
       const r=rand()*2
       ctx.fillRect(rand()*w,rand()*h*.77,r,r)
     }
+    if(id==='orbital')planet(ctx,w,h)
     if(id==='glacier'){
       ctx.globalCompositeOperation='screen'
       for(let band=0;band<3;band++){
@@ -74,7 +77,7 @@ export function atmosphere(scene,id){
   scene.add(sun)
   const sky=new T.Mesh(new T.SphereGeometry(1,32,16),new T.ShaderMaterial({
     depthWrite:false,side:T.BackSide,
-    uniforms:{pano:{value:panorama(id)},scroll:{value:0},disc:{value:new T.Vector3(.62,id==='neon'?.68:.52,-1).normalize()}},
+    uniforms:{pano:{value:panorama(id)},scroll:{value:0},disc:{value:new T.Vector3(.62,id==='neon'?.68:.52,id==='orbital'?1:-1).normalize()}},
     vertexShader:`
       varying vec3 d;
       void main(){
@@ -99,8 +102,8 @@ export function atmosphere(scene,id){
   sky.frustumCulled=false; sky.renderOrder=-100
   scene.add(sky)
   const rand=randomSource(711)
-  const count={canyon:160,garden:155,glacier:620,neon:210}[id]
-  const rgb={canyon:0xffd384,garden:0xff9dbc,glacier:0xedfaff,neon:0xef96ff}[id]
+  const count={canyon:160,garden:155,glacier:620,neon:210,lagoon:55,orbital:75,canopy:240}[id]??145
+  const rgb=p.dust??{canyon:0xffd384,garden:0xff9dbc,glacier:0xedfaff,neon:0xef96ff}[id]
   const geom=new T.BufferGeometry()
   const pts=new T.BufferAttribute(new Float32Array(count*3),3)
   geom.setAttribute('position',pts)
@@ -111,11 +114,12 @@ export function atmosphere(scene,id){
   scene.add(motes)
   const origins=Array.from({length:count},()=>[rand()*55-27.5,rand()*14,rand()*52-26,.56+rand()*.72])
   return seconds=>{
-    sky.material.uniforms.scroll.value=seconds*(id==='glacier'?.002:.00049)
+    sky.material.uniforms.scroll.value=seconds*(id==='orbital'?0:id==='glacier'?.002:.00049)
     const t=seconds*(id==='glacier'?1.13:.77)
     for(let i=0;i<count;i++){
       const [x,y,z,speed]=origins[i]
-      pts.setXYZ(i,x+1.6*Math.sin(i+t*speed),14-((y+t*speed)%14),z+.76*Math.cos(t+i))
+      const high=(y+t*speed)%14
+      pts.setXYZ(i,x+1.6*Math.sin(i+t*speed),id==='foundry'?high:14-high,z+.76*Math.cos(t+i))
     }
     pts.needsUpdate=true
   }
@@ -138,7 +142,9 @@ function paint(level){
   function line(x,z,X,Z,c,w){
     ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(x,z);ctx.lineTo(X,Z);ctx.stroke()
   }
-  if(id==='canyon'){
+  if(districts[id]){
+    paving(level,ctx,rand,districts[id])
+  }else if(id==='canyon'){
     rect(-26,-24,52,48,'#e9ac73')
     for(let j=0;j<180;j++)bloom(rand()*52-26,rand()*48-24,2+rand()*6,rand()>.5?'#ffdc9944':'#a55d3d31')
     for(let j=0;j<8000;j++){
@@ -211,7 +217,7 @@ function paint(level){
       }
     }
   }
-  for(const {x,z,w,d,bottom} of level.boxes){
+  for(const {x,z,w,d,bottom} of level.boxes.concat(level.ascents)){
     if(bottom>0)continue
     for(let i=0;i<24;i++){
       const r=i*i*.002

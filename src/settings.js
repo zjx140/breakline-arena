@@ -102,6 +102,20 @@ export function enableAudio(){
 }
 export function fx(key,gain=1,quiet=false){
   if(settings.muted||!mix||!noise||!settings.volume)return
+  if(key==='arrival'){
+    const t=ctx.currentTime
+    for(const [delay,hz] of [[0,880],[.14,659.25]]){
+      const tone=ctx.createOscillator(),volume=ctx.createGain()
+      const at=t+delay
+      tone.frequency.value=hz
+      volume.gain.setValueAtTime(.0001,at)
+      volume.gain.linearRampToValueAtTime(Math.max(.0001,.11*gain*settings.volume/100),at+.009)
+      volume.gain.exponentialRampToValueAtTime(.0001,at+.58)
+      tone.connect(volume).connect(mix.effects)
+      tone.start(at);tone.stop(at+.61)
+    }
+    return
+  }
   if(playShot(ctx,noise,key,quiet,gain*settings.volume/100,mix.effects))return
   const [hz,end,len,amp]=({
     click:[3250,1300,.044,.2],load:[600,4800,.22,.33],

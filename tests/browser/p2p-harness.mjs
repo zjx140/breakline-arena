@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process'
 import {resolve} from 'node:path'
 import {once} from 'node:events'
 
-export async function runPeers(count,exercise,{probe,viewport}={}){
+export async function runPeers(count,exercise,{probe,viewport,beforeJoin}={}){
 const full=count>=8
 const code='P2P6',errors=[],pages=[],record=[]
 const identities=Array.from({length:count},(_,i)=>i%2?5+(i-1)/2:i/2)
@@ -99,6 +99,7 @@ async function join(i,context,expected={}){
   },{i,code})
   await p.goto('http://127.0.0.1:'+port)
   await p.setContent(pageText)
+  if(beforeJoin)await beforeJoin(p,i)
   await p.click('#start')
   await p.waitForSelector('#game:visible').catch(async e=>{
     console.error('Join failed',i,JSON.stringify(await state(p)).slice(0,420))

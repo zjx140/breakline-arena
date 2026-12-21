@@ -11,6 +11,7 @@ import {RoomLink} from './room-link.js'
 import {randomId} from './peer-mesh.js'
 import {scorecard} from './settlement.js'
 import {getMap} from './maps.js'
+import {liftAccess,aimedButton} from './lifts.js'
 import {MouseLook} from './look-input.js'
 import {INTERMISSION,tally,outcomeFor} from './rounds.js'
 import {roundBreak} from './results.js'
@@ -174,20 +175,33 @@ function equip(gear,cost,callback){
   waitingOrder={order,callback}
   send(request)
 }
-function interact(action){
+function interact(action,access,floor){
   if(!live())return
   const list=action==='take'?state.loot:state.stations
-  const target=action==='drop'?undefined:shownTarget(action,me)??nearby(me,list,view.level)?.id
+  const target=access?access.id:action==='drop'?undefined:shownTarget(action,me)??nearby(me,list,view.level)?.id
   if(action!=='drop'&&target===undefined){
     inventoryNotice(action==='take'?'请靠近地面装备':'请靠近绿色补给站')
     return
   }
-  const message={type:'interact',round:state.round,action,target,life,version:inventoryVersion,slot:me.slot}
+  const message={type:'interact',round:state.round,action,target,life,version:inventoryVersion,slot:me.slot,floor}
   if(sim){
     const result=sim.interact(myId,message)
     sync()
     if(result)inventoryNotice(result)
   }else send(message)
+}
+function liftControl(mode,index){
+  if(!live()||!state.lifts)return false
+  const access=liftAccess(view.level,state.lifts,me)
+  if(!access)return false
+  const aim=aimedButton(view.level,access,me,yaw,pitch)
+  if(mode==='aim'&&!(aim>=0))return false
+  if(mode==='floor'&&!access.inside)return false
+  const floor=mode==='floor'?index:aim>=0?aim:access.floor
+  if(floor<0||floor>=view.level.floors.length||access.inside&&access.car.phase==='moving'&&mode==='use'&&!(aim>=0))return false
+  interact('lift',access,floor)
+  fx('click',.65)
+  return true
 }
 function start(replay,cheap=false){
   if(playing||waiting)return
@@ -590,6 +604,7 @@ canvas.addEventListener('mousedown',e=>{
     if(e.button===0||e.button===2)mouse.beginDrag(e)
     lock()
   }
+  if(e.button===0&&!throwButtons&&liftControl('aim'))return
   if(e.button===0||e.button===2)pressButton(e.button===0?1:2)
   sendInput()
 })
@@ -623,7 +638,11 @@ document.addEventListener('keydown',e=>{
   if(e.code==='KeyB')return pause(true)
   if(e.code==='Tab')tab=true
   if(!live())return
-  if(e.code==='KeyE')return interact('take')
+  if(e.code==='KeyE'){
+    if(!e.shiftKey&&liftControl('use'))return
+    return interact('take')
+  }
+  if(/^(Digit|Numpad)[1-4]$/.test(e.code)&&liftControl('floor',Number(e.code.slice(-1))-1))return
   if(e.code==='KeyF')return interact('refill')
   if(e.code==='KeyG')return interact('drop')
   if(e.code==='KeyV')toggleMode()
@@ -705,6 +724,16 @@ pad($('swap'),()=>cycle(1))
 pad($('jump'),()=>jump=true)
 pad($('dropAction'),()=>interact('drop'))
 pad($('lootAction'),()=>interact('take'))
+$('liftKeys').addEventListener('click',e=>{
+  const button=e.target.closest('button')
+  if(!button||!live())return
+  e.preventDefault()
+  const access=liftAccess(view.level,state.lifts,me)
+  if(!access||access.id!==Number(button.dataset.lift))return
+  interact('lift',access,Number(button.dataset.floor))
+  fx('click',.65)
+  button.blur()
+})
 pad($('refillAction'),()=>interact('refill'))
 $('touchPause').onclick=()=>pause()
 $('respawnShop').onclick=()=>{if(me?.hp<=0)pause(true)}

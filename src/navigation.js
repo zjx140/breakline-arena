@@ -1,6 +1,8 @@
 import { HALF_X, HALF_Z } from './level.js'
 import { footprint } from './maps.js'
 import { along, overlaps, tunnelAt } from './terrain.js'
+import { pointOn } from './ascents.js'
+import { indoorNavigation } from './indoor-navigation.js'
 
 const cache=new WeakMap()
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
@@ -9,6 +11,7 @@ const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 // sloping mouths of each tunnel are reserved for explicit level transitions.
 function groundGraph(level) {
   const obstacles=level.boxes.filter(b=>!(b.bottom>=1.86))
+  obstacles.push(...level.ascents)
   for(const t of level.tunnels)for(const side of [-1,1])
     obstacles.push(footprint(t,t.ramp,side*(t.length-t.ramp)/2))
   function clear(a,b,radius,overLow=false) {
@@ -36,12 +39,17 @@ function groundGraph(level) {
       costs[i][j]=Math.min(costs[i][j],costs[i][k]+costs[k][j])
   }
   function waypoint(p,goal){
-    if(clear(p,goal,.36))return goal
-    const ends=nodes.map(n=>clear(goal,n,.349)?distance(goal,n):Infinity)
+    // A destination edge must remain usable once the agent reaches its
+    // corner. With two different margins a near-tangent ray can cause the
+    // shortest path to keep returning the agent's own position forever.
+    const clearance=.36
+    if(clear(p,goal,clearance))return goal
+    const ends=nodes.map(n=>clear(goal,n,clearance)?distance(goal,n):Infinity)
     let best=Infinity,next=goal
     for(let i=0;i<nodes.length;i++){
       if(!clear(p,nodes[i],.349))continue
       const start=distance(p,nodes[i])
+      if(start<.05)continue
       for(let j=0;j<nodes.length;j++){
         const cost=start+costs[i][j]+ends[j]
         if(cost<best){best=cost;next=nodes[i]}
@@ -84,10 +92,39 @@ function skyRoute(level,ladder) {
   return route
 }
 
+// On branching bridges, connect deck centres across actual spans. Search
+// once per entrance, then leave by a different staircase, ramp or ladder.
+function elevatedPaths(level){
+  const decks=level.boxes.filter(b=>b.kind==='deck')
+  const links=new Map(decks.map(d=>[d,[]]))
+  for(const span of level.boxes.filter(b=>b.kind==='walk')){
+    const [a,b]=decks.filter(d=>d.h===span.h&&Math.abs(span.x-d.x)<(span.w+d.w)/2+.01&&
+      Math.abs(span.z-d.z)<(span.d+d.d)/2+.01)
+    links.get(a).push([span,b])
+    links.get(b).push([span,a])
+  }
+  const find=({x,z})=>decks.find(b=>overlaps(b,x,z,.01))
+  const entries=[
+    ...level.ladders.map(l=>({deck:find(l),foot:landing(l)})),
+    ...level.ascents.map(a=>({deck:find(pointOn(a,a.length)),foot:pointOn(a,-1.1)}))
+  ]
+  return entries.map(start=>{
+    const route=new Map([[start.deck,[start.foot,start.deck]]])
+    for(const [deck,steps] of route){
+      for(const [span,other] of links.get(deck))if(!route.has(other))
+        route.set(other,[...steps,span,other])
+    }
+    const exits=entries.filter(e=>route.has(e.deck)&&e.deck!==start.deck)
+    const best=exits.sort((a,b)=>distance(start.foot,b.foot)-distance(start.foot,a.foot))[0]
+    return [...route.get(best.deck),best.foot]
+  })
+}
+
 export function navigation(level){
+  if(level.floors)return indoorNavigation(level)
   if(cache.has(level))return cache.get(level)
   const graph=groundGraph(level)
-  const paths=level.ladders.map(l=>skyRoute(level,l))
+  const paths=level.ascents.length?elevatedPaths(level):level.ladders.map(l=>skyRoute(level,l))
   const lanes=[]
   for(const x of [-22,-17,-12,-8,-4,0,4,8,12,17,22])for(const z of [-8,-4,4,8]){
     const node={x,z}
@@ -115,6 +152,11 @@ export function navigation(level){
     }
     if(paths.length&&role>=3){
       const nearby=paths.slice().sort((a,b)=>distance(p,a[0])-distance(p,b[0]))
+      if(level.ascents.length){
+        const walk=role===4&&turn%3!==2
+        const options=nearby.filter(path=>(paths.indexOf(path)>=level.ladders.length)===walk)
+        return options[turn%Math.min(2,options.length)]
+      }
       return nearby[role===4&&nearby.length>1?1:0]
     }
     const opposite=lanes.filter(n=>n.z*p.z<=0&&distance(p,n)>7)
@@ -144,6 +186,17 @@ export function followRoute(p,b,dt){
       const side=Math.sign(along(t,p.x,p.z))||1
       b.route=[mouth(t,-side),mouth(t,side)]
       b.index=1
+    }
+  }
+  // A new life can begin halfway across a bridge without a ladder entry.
+  // Pick up the nearest connected route at this height, then descend.
+  if(!b.route&&p.grounded&&p.y>0){
+    let nearest=Infinity
+    for(const path of b.nav.paths)for(let i=1;i<path.length-1;i++){
+      const node=path[i]
+      if(node.h!==p.y)continue
+      const d=distance(p,node)
+      if(d<nearest){nearest=d;b.route=path;b.index=i}
     }
   }
   if(!b.route||b.index===b.route.length){

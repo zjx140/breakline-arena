@@ -1,21 +1,8 @@
 import {HALF_X,HALF_Z,boxes,spawns} from './level.js'
-
-// All footprints are in world coordinates. Top and bottom are absolute y
-// coordinates, so a bridge can have a playable lane above and below it.
-const rect=(x,z,w,d)=>({x,z,w,d})
-const item=(kind,x,z,w,d,h,bottom=0)=>({...rect(x,z,w,d),kind,h,bottom})
-const hall=(x,z,w,d,h=7)=>item('hall',x,z,w,d,h)
-const block=(x,z,w,d,h=3.1)=>item('block',x,z,w,d,h)
-const crate=(x,z,s=2.3)=>item('crate',x,z,s,s,s)
-const low=(x,z,w,d)=>item('low',x,z,w,d,.92)
-const deck=(x,z,w,d,h)=>item('deck',x,z,w,d,h)
-const bridge=(x,z,w,d,h)=>item('walk',x,z,w,d,h,h-.55)
-const ladder=(x,z,dx,dz,h)=>({x,z,dx,dz,h})
-const passage=(x,z,axis,width,length,ramp,depth=3.3)=>({x,z,axis,width,length,ramp,depth})
-// A pair picks independent entries when the two street fronts are asymmetric.
-const bases=(...xs)=>[1,-1].map((sign,team)=>xs.map((x,i)=>({
-  x:Array.isArray(x)?x[team]:x*sign,z:sign*(21.4-(i%2)*.85)
-})))
+import {rect,hall,block,crate,low,deck,bridge,ladder,passage,bases} from './map-kit.js'
+import {treads} from './ascents.js'
+import {newArenas} from './new-arenas.js'
+import {indoorMaps} from './indoor-maps.js'
 
 export function footprint(t,length=t.length,offset=0){
   return t.axis==='x'?rect(t.x+offset,t.z,length,t.width):rect(t.x,t.z+offset,t.width,length)
@@ -42,7 +29,11 @@ function map(spec){
     roofs.push({...footprint(t,t.length-2*t.ramp),bottom:-.42,h:0})
   }
   const ground=land.map(tile=>({...tile,bottom:-6,h:0}))
-  return {...spec,tiles:[...land,...roofs],roofs,ground,solids:[...spec.boxes,...ground,...roofs]}
+  const ascents=spec.ascents??[]
+  const ramps=ascents.filter(a=>a.kind==='ramp')
+  const steps=ascents.filter(a=>a.kind==='stairs').flatMap(treads)
+  const targets=steps.length?[...spec.boxes,...steps]:spec.boxes
+  return {...spec,ascents,ramps,steps,targets,tiles:[...land,...roofs],roofs,ground,solids:[...targets,...ground,...roofs]}
 }
 
 export const maps=[
@@ -122,6 +113,8 @@ export const maps=[
       crate(-12.4,3.2,2.4),crate(-7.8,-14.5,2.6),crate(7,-17.2),crate(13.7,15.2),
       low(4.8,-4,1.4,4.2),low(-7.7,4.1,4.7,1.2),low(-21,-9.4,1.3,4.4),
       low(6,15,1.4,4.2),low(2,-8.8,4.8,1.2)
-    ]})
+    ]}),
+  ...newArenas.map(map),
+  ...indoorMaps(cut).map(map)
 ]
 export const getMap=id=>maps.find(m=>m.id===id)??maps[0]

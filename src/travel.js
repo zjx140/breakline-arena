@@ -4,6 +4,11 @@ import { batch, stencils, texture } from './arena.js'
 const black=0x111d2b, rail=0xffac1b, edge=0xffe061, blue=0x19f4ff, ice=0xd2ffff
 // Baked tints keep the underground passages legible even in the night scene.
 const linings={
+  foundry:{wall:0x835347,deck:0x414556,frame:0x1b2635,trim:0xc65027,light:0xffb24c,tag:'FORGE'},
+  lagoon:{wall:0x90c3ce,deck:0x55778d,frame:0x154271,trim:0x298ab3,light:0x8bffec,tag:'CANAL'},
+  canopy:{wall:0x719782,deck:0x465d5d,frame:0x153e3a,trim:0x2c7b63,light:0xd5ff71,tag:'ROOT'},
+  citadel:{wall:0xaf8574,deck:0x786562,frame:0x4a3241,trim:0x9c4435,light:0xffcf72,tag:'VAULT'},
+  orbital:{wall:0x9297ba,deck:0x545984,frame:0x23234b,trim:0x685bd6,light:0xb4afff,tag:'LUNA'},
   harbor:{wall:0x668296,deck:0x465e71,frame:0x172d42,trim:0xf58133,light:0x90f5ff,tag:'DOCK'},
   canyon:{wall:0x676364,deck:0x605f61,frame:0x302e34,trim:0xac532f,light:0xffca77,tag:'MINE'},
   glacier:{wall:0x96b4cc,deck:0x64869f,frame:0x304866,trim:0xe5eff4,light:0xd7fbff,tag:'CRYO'},
@@ -213,7 +218,7 @@ function drawTunnel(ctx,t,id,number){
     box(0,.007,z(0),w,.014,.19,black)
     box(0,.018,z(0),w,.01,.073,blue)
     box(0,-.207,z(ramp-.012),w,.41,.06,black)
-    label(0,-.208,z(ramp-.048),1.84,.27,face,'地下通道',ice)
+    label(0,-.208,z(ramp-.048),1.84,.27,face,number?'地下通道 '+station:'地下通道',ice)
     for(const j of [-1,1]){
       box(j*1.39,-.207,z(ramp-.061),.57,.078,.038,blue)
       chevron(j*1.39,-.088,z(ramp-.095),.24,-.074,.037,ice)

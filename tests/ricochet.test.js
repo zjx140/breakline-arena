@@ -119,12 +119,17 @@ test('a single short glint stops at nearby geometry without a second impact, and
   assert.ok(direct.p.damage>0&&direct.q.hp<30)
 })
 
-test('open sky, map limits and material tags stay distinct across the five maps',()=>{
+test('open sky, map limits and material tags stay distinct across all maps',()=>{
   for(const map of maps){
     const base=map.spawns[0][0],origin=[base.x,1.58,base.z]
     const up=fire(map.id,origin,[base.x,20,base.z+.3]).shot.paths[0]
-    assert.equal(up.length,1)
-    assert.equal(up[0].surface,undefined)
+    if(map.floors){
+      assert.equal(up[0].ny,-1)
+      assert.equal(up[0].surface,'stone')
+    }else{
+      assert.equal(up.length,1)
+      assert.equal(up[0].surface,undefined)
+    }
     for(let i=0;i<32;i++){
       const angle=i*Math.PI/16
       for(const rise of [-2,-.3,0,1]){

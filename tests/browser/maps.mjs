@@ -16,10 +16,21 @@ try {
   assert.equal(await p.textContent('#mapName'),'白昼港')
   for(const [i,m] of [...maps.slice(1),maps[0]].entries()){
     await p.click('#chooseMap')
-    assert.equal(await p.locator('.map-card').count(),5)
+    assert.equal(await p.locator('.map-card').count(),15)
     await pick(m.id)
     await p.waitForFunction(()=>[...document.querySelectorAll('#mapArt,.map-card img')].every(img=>img.complete&&img.naturalWidth>400))
     assert.equal(await p.textContent('#mapTitle'),m.name)
+    if(m.floors){
+      assert.equal(await p.locator('#mapFloors button').count(),m.floors.length)
+      const floors=new Set()
+      for(const [n,name] of m.floors.entries()){
+        await p.click('[data-action=floor-'+n+']')
+        assert.ok((await p.textContent('#mapCaption')).includes(name))
+        floors.add(await p.locator('#mapChart').evaluate(c=>c.toDataURL()))
+      }
+      assert.equal(floors.size,m.floors.length)
+      await p.click('[data-action=floor-0]')
+    }
     await shot('choice-'+m.id)
     await p.click('[data-action=choose]')
     if(i===0)await p.reload()
@@ -56,6 +67,17 @@ try {
   await pick('garden')
   await shot('mobile')
   assert.equal(await p.evaluate(()=>document.querySelector('article').scrollWidth<=document.querySelector('article').clientWidth),true)
+  await pick('foundry')
+  for(const [width,height] of [[390,844],[320,568],[844,390],[658,320],[568,320],[1024,650],[1366,768]]){
+    await p.setViewportSize({width,height})
+    const fit=await p.evaluate(()=>{
+      const el=document.querySelector('#overlay .panel')
+      const labels=[...document.querySelectorAll('.map-card span')]
+      return {overflow:Math.max(0,el.scrollHeight-el.clientHeight,el.scrollWidth-el.clientWidth),
+        clipped:labels.filter(n=>n.scrollWidth>n.clientWidth).map(n=>n.textContent)}
+    })
+    assert.deepEqual(fit,{overflow:0,clipped:[]},width+'×'+height)
+  }
   await p.click('button[data-action=close]')
   assert.equal(await p.textContent('#mapName'),'白昼港')
   assert.deepEqual(errors,[])

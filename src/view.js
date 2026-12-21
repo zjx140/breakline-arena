@@ -3,6 +3,7 @@ import {buildArena} from './arena.js'
 import {buildLandscape} from './landscape.js'
 import {buildTravel} from './travel.js'
 import {getMap} from './maps.js'
+import {movingLevel,syncLifts,FLOOR} from './lifts.js'
 import {chart,drawSupplies} from './chart.js'
 import {PickupView} from './pickup-view.js'
 import {UtilityView,DazePass,flashFrame} from './utility-view.js'
@@ -61,8 +62,9 @@ export class View {
     addEventListener('resize',()=>this.resize(settings))
   }
   setMap(id){
-    const next=getMap(id)
-    if(this.level===next)return
+    const def=getMap(id)
+    if(this.level?.id===def.id)return
+    const next=movingLevel(def)
     this.effects.detach()
     this.trails?.dispose()
     this.pickups?.dispose()
@@ -143,7 +145,8 @@ export class View {
     const t=this.elapsed=roomTime??this.elapsed+dt
     const camera=this.camera, w=current(me)
     const mods=modsOf(me,w)
-    this.animate?.(t)
+    syncLifts(this.level,state.lifts)
+    this.animate?.(t,state)
     this.trails.update(dt,roomTime)
     this.pickups.update(state,me,t)
     const targetAim=me.aim&&me.hp>0?1:0
@@ -216,6 +219,7 @@ export class View {
     }
     const r=this.renderer
     const vision=flashFrame(me,this.motion.matches,camera,innerHeight)
+    vision.level=this.level
     const preview=throwMode&&w.limited&&me.hp>0?{mode:throwMode,yaw,pitch}:null
     vision.throwRange=this.effects.aim(this.level,me,w.id,preview,camera)
     this.effects.render(r,this.scene,camera,state,this.level)
@@ -246,8 +250,9 @@ export class View {
   }
   radar(state,me,yaw) {
     const c=$('mini').getContext('2d')
-    chart(c,this.level,false,me.y<-.25)
-    drawSupplies(c,state.stations,state.loot,me.y,state.clouds)
+    chart(c,this.level,false,me.y<-.25,me.y,state.lifts)
+    const sameLayer=a=>this.level.floors?a.filter(q=>Math.abs(q.y-me.y)<FLOOR*.55):a
+    drawSupplies(c,sameLayer(state.stations),sameLayer(state.loot),me.y,state.clouds)
     for(const p of state.players){
       if(p.hp<=0||p===me||(p.team!==me.team&&!this.actors[p.id].seen))continue
       c.beginPath()

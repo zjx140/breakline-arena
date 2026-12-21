@@ -1,5 +1,7 @@
 import {HALF_X,HALF_Z} from './level.js'
 import {getMap} from './maps.js'
+import {chooseRespawn,respawnAreas,respawnHazards} from './respawn.js'
+import {advanceLifts,freshLifts,movingLevel,syncLifts,useLift,validLifts} from './lifts.js'
 import {planFall} from './fall.js'
 import {travel,ray,cover,clearView} from './terrain.js'
 export {cover,clearView} from './terrain.js'
@@ -52,7 +54,8 @@ function spawn(p,place,spawnTick=0) {
   const gear=p.next?validateGear(p.next):loadouts.get(p)??validateGear(p)
   loadouts.set(p,gear)
   Object.assign(p,gear,{mods:gear.mods?{...gear.mods}:undefined,inventoryVersion:0,refillDelay:0})
-  Object.assign(p,place,{next:null,hp:MAX_HP,armor:armorFor(p.armorTier).capacity,y:0,vy:0,yaw:spawnYaw(p),pitch:0,slot:0,reload:0,cooldown:0,heat:0,
+  const {x,z,y=0,yaw=spawnYaw(p)}=place
+  Object.assign(p,{x,y,z,spawnOrigin:{x,y,z},next:null,hp:MAX_HP,armor:armorFor(p.armorTier).capacity,vy:0,yaw,pitch:0,slot:0,reload:0,cooldown:0,heat:0,
     recoilX:0,recoilY:0,press:0,held:false,single:false,climbing:0,detach:0,
     blind:0,queuedThrow:false,shield:2,spawnIn:0,spawnTick,fall:null,shopping:false,shopTime:0,aim:false,moving:0,streak:0,swap:0, grounded:true, life:(p.life||0)+1})
   p.ammo=gearList(p).map(k=>equipment[k].limited?0:equipment[k].clip)
@@ -127,23 +130,28 @@ export class Match {
       nextEffect,players,projectiles,pulses,clouds,explosions}=this
     const {stations,loot,waiting,nextId}=this.supplies
     return {mapId,difficulty,bonusRule,roundCount,round,rounds,time,score,intermission,tickNumber,eventSeq,
-      nextEffect,players,projectiles,pulses,clouds,explosions,supplies:{stations,loot,waiting,nextId},
+      nextEffect,players,projectiles,pulses,clouds,explosions,lifts:this.lifts,supplies:{stations,loot,waiting,nextId},
       loadouts:players.map(p=>loadouts.get(p)),opening:this.opening,reports:this.reports}
   }
   static restore(saved){
     const match=Match.fromSettings(saved)
-    if(match.mapId!==saved.mapId||saved.players.length!==10||saved.loadouts.length!==10||
+    if(match.mapId!==saved.mapId||!validLifts(match.level,saved.lifts)||saved.players.length!==10||saved.loadouts.length!==10||
        saved.players.some((p,i)=>p.id!==i||p.team!==Number(i>=5)||!Array.isArray(p.ammo))||
        saved.round<1||saved.round>match.roundCount||saved.rounds.length>=match.roundCount)
       throw Error('战局存档无效')
     for(const key of ['round','rounds','time','score','intermission','tickNumber','eventSeq','nextEffect',
       'players','projectiles','pulses','clouds','explosions','opening','reports'])match[key]=saved[key]
     for(const key of ['stations','loot','waiting','nextId'])match.supplies[key]=saved.supplies[key]
+    match.lifts=saved.lifts
+    syncLifts(match.level,match.lifts)
     for(const p of match.players)loadouts.set(p,validateGear(saved.loadouts[p.id]))
     return match
   }
   constructor(difficulty=1,mapId='harbor',bonusRule,random=Math.random,count=1) {
-    this.level=getMap(mapId)
+    this.level=movingLevel(getMap(mapId))
+    // Prepare static walking surfaces on map load, never on the frame
+    // that brings the first casualty back into a firefight.
+    respawnAreas(this.level)
     this.mapId=this.level.id
     this.bonusRule=bonusSettings(bonusRule)
     this.difficulty=difficulty
@@ -162,6 +170,8 @@ export class Match {
     this.intermission=0
     this.time=DURATION
     this.score=[TEAM_POINTS,TEAM_POINTS]
+    this.lifts=freshLifts(this.level)
+    syncLifts(this.level,this.lifts)
     this.supplies=new Supplies(this.level,random)
     this.projectiles=[]
     this.pulses=[]
@@ -188,6 +198,8 @@ export class Match {
     // last positions, pickup ownership, AI targets or in-flight effects.
     this.inputs={}
     this.opening=[]
+    this.lifts=freshLifts(this.level)
+    syncLifts(this.level,this.lifts)
     this.projectiles=[]
     this.pulses=[]
     this.clouds=[]
@@ -278,10 +290,11 @@ export class Match {
     }
     this.events.push(event)
   }
-  interact(id,{action,target,life,version,slot}){
+  interact(id,{action,target,life,version,slot,floor}){
     const p=this.players[id]
     if(this.finished||this.intermission||!p||p.bot||p.hp<=0||life!==p.life)return ''
     if(version!==p.inventoryVersion)return '装备已变化，请重试'
+    if(action==='lift')return useLift(this.level,this.lifts,p,target,floor)
     let message
     if(action==='drop'){
       if(slot!==p.slot)return '正在切换装备，请稍后再试'
@@ -301,7 +314,7 @@ export class Match {
     const nearPulse=pulses.length||explosions.some(e=>e.kind==='orb'&&this.tickNumber-e.tick<maxPoseSpan)
     const motionSamples=nearPulse?players.map(p=>recentMotion(p,this.tickNumber)):undefined
     return {mapId:this.mapId,difficulty:this.difficulty,bonusRule:this.bonusRule,players,aimSamples,motionSamples,time,score,finished,round,roundCount,rounds:rounds.slice(),
-      tick:this.tickNumber,intermission,stations,loot,restocks,projectiles,pulses,clouds,bursts,explosions,events:this.events.splice(0)}
+      tick:this.tickNumber,intermission,lifts:this.lifts,stations,loot,restocks,projectiles,pulses,clouds,bursts,explosions,events:this.events.splice(0)}
   }
   tick(dt=STEP) {
     if(this.finished)return
@@ -315,7 +328,9 @@ export class Match {
     }
     this.time=this.time<=dt+1e-9?0:this.time-dt
     this.supplies.advance(dt)
+    if(this.lifts)advanceLifts(this,dt)
     advanceEffects(this,dt)
+    let returning
     for(const p of this.players) {
       if(p.hp<=0) {
         // A player killed earlier in this very step must get the same
@@ -328,20 +343,24 @@ export class Match {
         }
         if(p.shopping&&p.spawnIn<=dt+1e-9)continue
         p.spawnIn=p.spawnIn<=dt+1e-9?0:p.spawnIn-dt
-        if(!p.spawnIn) {
-          const places=this.level.spawns[p.team]
-          const safety=pt=>Math.min(...this.players.filter(q=>q!==p&&q.hp>0).map(q=>Math.hypot(q.x-pt.x,q.z-pt.z)*(q.team===p.team?3:1)))+Math.random()*5
-          const scores=places.map(safety)
-          const book=this.books.get(p.id)
-          if(book?.pending)p.next=book.respawn()
-          spawn(p,places[scores.indexOf(Math.max(...scores))],this.tickNumber)
-          delete this.inputs[p.id]
-        }
+        if(!p.spawnIn)(returning??=[]).push(p)
         continue
       }
       const i=p.bot?botInput(p,this.players,dt,this.difficulty,this.level,this.clouds):this.inputs[p.id]||idle(p)
       this.step(p,i,dt)
       if(this.score[1-p.team]===0)break
+    }
+    // Check visibility against the same completed movement step for every
+    // seat. A player returning earlier in this batch occupies their spot.
+    if(returning){
+      const hazards=respawnHazards(this)
+      for(const p of returning){
+        const place=chooseRespawn(this,p,hazards)
+        const book=this.books.get(p.id)
+        if(book?.pending)p.next=book.respawn()
+        spawn(p,place,this.tickNumber)
+        delete this.inputs[p.id]
+      }
     }
     // Resolve the wave against one completed movement step for both teams.
     advancePulses(this,dt)

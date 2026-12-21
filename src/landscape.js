@@ -2,6 +2,9 @@ import * as T from 'three'
 import {batch,stencils,texture,randomSource} from './arena.js'
 import {surface,atmosphere} from './scenerySky.js'
 import {facets,roof,surroundings,tree,dome} from './sceneryLandmarks.js'
+import {districts} from './district-themes.js'
+import {buildDistrict} from './district-view.js'
+import {buildInterior} from './interior-view.js'
 
 const trim={
   canyon:{ink:0x413038,body:0x6f5651,rim:0xaa7156,accent:0xffad2b,pale:0xffdb9a,crate:0x166675},
@@ -449,23 +452,27 @@ function border(world){
 }
 
 export function buildLandscape(scene,level){
+  if(level.floors)return buildInterior(scene,level)
   const animate=atmosphere(scene,level.id)
   surface(scene,level)
   const world={
-    level,colors:trim[level.id],rng:randomSource(901),near:batch(),far:batch(),lights:batch(),
+    level,colors:districts[level.id]??trim[level.id],rng:randomSource(901),near:batch(),far:batch(),lights:batch(),
     lettering:batch(),atlas:stencils(),shapes:facets(),distant:facets()
   }
-  const main={canyon:sandstone,glacier:research,garden:pavilion,neon:market}[level.id]
-  level.boxes.forEach((b,i)=>{
-    switch(b.kind){
-      case 'deck':towerDeck(world,b);break
-      case 'walk':skywalk(world,b);break
-      case 'low':case 'crate':case 'post':barrier(world,b);break
-      default:main(world,b,i)
-    }
-  })
-  border(world)
-  surroundings(world)
+  if(districts[level.id])buildDistrict(world,elevations)
+  else{
+    const main={canyon:sandstone,glacier:research,garden:pavilion,neon:market}[level.id]
+    level.boxes.forEach((b,i)=>{
+      switch(b.kind){
+        case 'deck':towerDeck(world,b);break
+        case 'walk':skywalk(world,b);break
+        case 'low':case 'crate':case 'post':barrier(world,b);break
+        default:main(world,b,i)
+      }
+    })
+    border(world)
+    surroundings(world)
+  }
   const matte=new T.MeshLambertMaterial({vertexColors:true})
   world.near.finish(scene,matte,true,true)
   world.far.finish(scene,matte)

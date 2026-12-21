@@ -1,5 +1,6 @@
 import {HALF_X,HALF_Z} from './level.js'
 import {maps} from './maps.js'
+import {ascentHeight,rampEntry} from './ascents.js'
 
 const R=.35, HEIGHT=1.86, EPS=1e-6
 const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x))
@@ -21,6 +22,8 @@ export function groundHeight(level,x,z,y){
 }
 export function floorAt(level,x,z,y,r=R){
   let floor=groundHeight(level,x,z,y)
+  if(y>=0)for(const a of level.ascents??[])
+    if(y>=a.bottom-EPS&&overlaps(a,x,z,r))floor=Math.max(floor,ascentHeight(a,x,z,r))
   for(const b of level.boxes)
     if(b.h<=y+EPS&&b.h>floor&&overlaps(b,x,z,r))floor=b.h
   return floor
@@ -83,6 +86,14 @@ function moveAxis(p,level,axis,amount){
       p[axis]=old
     }
   }
+  // Approach from the foot or an adjacent tread, never snap up a tall
+  // side face. Resolve the lip before testing the adjoining deck wall.
+  if(p.y>=0)for(const a of level.ascents??[]){
+    if(p.y<a.bottom-EPS||!overlaps(a,p.x,p.z,R))continue
+    const height=ascentHeight(a,p.x,p.z,R)
+    if(height>p.y+.21){p[axis]=old;return}
+    if(p.grounded&&p.vy<=0&&height>p.y)p.y=height
+  }
   for(const b of level.boxes){
     if(p.y>=b.h-EPS||p.y+HEIGHT<=(b.bottom||0)+EPS||!overlaps(b,p.x,p.z,R))continue
     const side=axis==='x'?b.w:b.d
@@ -118,6 +129,7 @@ export function ray(x,y,z,dx,dy,dz,cx,cz,w,d,bottom,top) {
 }
 // Both the thrown spheres and the light trails use the arena's material tags.
 export function surfaceOf(level,box){
+  if(box.material)return box.material
   if(!box.kind)return box.bottom===-.42?'metal':level.id==='glacier'?'snow':'stone'
   if(box.kind==='case'||box.kind==='crate'||(level.id==='garden'&&box.kind==='deck'))return 'wood'
   if(['cargo','power','walk','deck'].includes(box.kind))return 'metal'
@@ -129,9 +141,22 @@ export function surfaceOf(level,box){
 export function cover(x,y,z,dx,dy,dz,limit=75,level=harb,contact){
   const above=y>0&&y+dy*limit>0
   let nearest=null
-  for(const b of above?level.boxes:level.solids){
-    const hit=ray(x,y,z,dx||1e-10,dy||1e-10,dz||1e-10,b.x,b.z,b.w/2,b.d/2,b.bottom||0,b.h)
+  const vx=dx||1e-10,vy=dy||1e-10,vz=dz||1e-10
+  for(const b of above?(level.targets??level.boxes):level.solids){
+    const hit=ray(x,y,z,vx,vy,vz,b.x,b.z,b.w/2,b.d/2,b.bottom||0,b.h)
     if(hit<limit){limit=hit;nearest=b}
+  }
+  for(const a of level.ramps??[]){
+    const entry=ray(x,y,z,vx,vy,vz,a.x,a.z,a.w/2,a.d/2,0,a.h)
+    if(entry>=limit)continue
+    const hit=rampEntry(a,entry,x,y,z,dx,dy,dz)
+    if(hit>=limit)continue
+    limit=hit
+    nearest=hit===entry?a:null
+    if(contact&&!nearest){
+      const length=Math.hypot(a.length,a.h)
+      Object.assign(contact,{nx:-a.dx*a.h/length,ny:a.length/length,nz:-a.dz*a.h/length,surface:a.material})
+    }
   }
   if(contact&&nearest){
     const b=nearest

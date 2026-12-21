@@ -5,6 +5,8 @@ import {footprint,maps} from '../src/maps.js'
 import {along,clearView,floorAt,overlaps,travel,tunnelAt} from '../src/terrain.js'
 import {supplyLayout,utilityZones} from '../src/supply-layout.js'
 import {reachable} from '../src/supplies.js'
+import {FLOOR,liftPoint} from '../src/lifts.js'
+import {navigation} from '../src/navigation.js'
 
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 const radius=.75
@@ -41,7 +43,7 @@ for(const level of maps){
   test(level.id+' utility rolls have two independent alternatives per zone and a clear approach from each base',()=>{
     const utilities=utilityZones(level)
     const {stations,zones}=supplyLayout(level)
-    assert.equal(utilities.length,6)
+    assert.equal(utilities.length,level.floors?4*level.floors.length:6)
     assert.deepEqual(utilities,utilityZones(level))
     for(const [index,zone] of utilities.entries()){
       assert.ok(new Set(zone.map(p=>JSON.stringify(p))).size>=2)
@@ -65,7 +67,7 @@ for(const level of maps){
   })
   test(level.id+' fixed stations, equipment and utility candidates are accessible',()=>{
     const {stations,zones}=supplyLayout(level)
-    assert.deepEqual(stations.map(s=>s.id),[0,1,2,3])
+    assert.deepEqual(stations.map(s=>s.id),Array.from({length:level.floors?level.floors.length*2:4},(_,i)=>i))
     assert.deepEqual(supplyLayout(level),{stations,zones})
     assert.equal(zones.length,6)
     for(const zone of zones)assert.ok(new Set(zone.map(p=>JSON.stringify(p))).size>=3)
@@ -73,6 +75,7 @@ for(const level of maps){
     for(const [index,group] of groups.entries())for(const p of group)
       assert.ok(groups.slice(index+1).flat().every(q=>distance(p,q)>=4.5))
     const surface=level.boxes.filter(b=>!(b.bottom>=1.86))
+    surface.push(...level.ascents.filter(a=>a.bottom===0))
     for(const t of level.tunnels)for(const s of [-1,1])
       surface.push(footprint(t,t.ramp,s*(t.length-t.ramp)/2))
     const street=streetAccess(level,surface)
@@ -97,6 +100,10 @@ for(const level of maps){
       if(p.y===0){
         assert.ok(!surface.some(b=>overlaps(b,p.x,p.z,1.2)))
         street(p)
+      }else if(level.floors){
+        const layer=navigation(level).floors[Math.round(p.y/FLOOR)]
+        assert.ok(layer.clear(p,1.2))
+        for(const s of level.shafts)assert.ok(layer.route(liftPoint(s,0,3.75),p).length)
       }else if(p.y<0){
         const t=tunnelAt(level,p.x,p.z)
         assert.equal(p.y,-t.depth)

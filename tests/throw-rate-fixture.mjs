@@ -38,13 +38,13 @@ export function record(m,trace){
     }
     if(e.type==='effect'){
       const burst=m.explosions.find(b=>b.id===e.projectile)
-      trace.end={age:burst.endAge,...point(e)}
+      trace.end={age:burst.endAge,rolling:burst.endRolling,...point(e)}
       trace.elapsed=(m.tickNumber-trace.start)*STEP
       trace.path.push(trace.end)
     }
   }
   const ball=m.projectiles[0]
-  if(ball)trace.path.push({age:ball.age,...point(ball)})
+  if(ball)trace.path.push({age:ball.age,rolling:!!ball.rolling,...point(ball)})
 }
 export const emptyTrace=()=>({path:[],hits:[]})
 export function release(m,p,trial){

@@ -1,4 +1,6 @@
 import {Match,STEP,inputFor} from './match.js'
+import {getMap} from './maps.js'
+import {validLifts} from './lifts.js'
 import {RoomFeed} from './room-feed.js'
 import {RoundBook,quote,teamIncome} from './economy.js'
 import {REJOIN_SECONDS,TEAM_POINTS} from './rules.js'
@@ -21,6 +23,7 @@ export class PeerRoom{
   static compatible(frame,prior,source,receiver,finished=false){
     const h=frame?.handover
     if(!h||frame.finished!==finished||frame.mapId!==prior.mapId||frame.roundCount!==prior.roundCount||
+        !validLifts(getMap(prior.mapId),frame.lifts)||
         !Number.isSafeInteger(frame.frame)||frame.frame<=prior.frame||
         !Number.isSafeInteger(frame.tick)||
         !Number.isSafeInteger(frame.round)||frame.round<prior.round||frame.round>frame.roundCount||

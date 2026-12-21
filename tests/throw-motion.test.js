@@ -50,7 +50,7 @@ test('moving and jumping releases match the last displayed frame across renderin
   }
 })
 
-test('landing or continuing a run on any of the five maps does not move a confirmed air throw',()=>{
+test('landing or continuing a run on any map does not move a confirmed air throw',()=>{
   for(const map of maps)for(const t of motionTrials.filter(t=>t.scene==='run-down')){
     const {m,p}=setup(t,map.id)
     const {x,z}=map.spawns[0][0]

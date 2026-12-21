@@ -20,8 +20,21 @@ import canyonArt from '../assets/maps/canyon.webp'
 import glacierArt from '../assets/maps/glacier.webp'
 import gardenArt from '../assets/maps/garden.webp'
 import neonArt from '../assets/maps/neon.webp'
+import foundryArt from '../assets/maps/foundry.webp'
+import lagoonArt from '../assets/maps/lagoon.webp'
+import canopyArt from '../assets/maps/canopy.webp'
+import citadelArt from '../assets/maps/citadel.webp'
+import orbitalArt from '../assets/maps/orbital.webp'
+import mallArt from '../assets/maps/mall.webp'
+import residenceArt from '../assets/maps/residence.webp'
+import libraryArt from '../assets/maps/library.webp'
+import hotelArt from '../assets/maps/hotel.webp'
+import stationArt from '../assets/maps/station.webp'
+import {FLOOR} from './lifts.js'
 
-const art={harbor:harborArt,canyon:canyonArt,glacier:glacierArt,garden:gardenArt,neon:neonArt}
+const art={harbor:harborArt,canyon:canyonArt,glacier:glacierArt,garden:gardenArt,neon:neonArt,
+  foundry:foundryArt,lagoon:lagoonArt,canopy:canopyArt,citadel:citadelArt,orbital:orbitalArt,
+  mall:mallArt,residence:residenceArt,library:libraryArt,hotel:hotelArt,station:stationArt}
 
 const tiers=['简单','普通','困难']
 const lastLan=s.matchMode===1||(s.matchMode==null&&s.history?.[0]?.mode?.endsWith('局域网'))
@@ -113,6 +126,16 @@ export async function checkRoomWallet(){
 function mapPicker(id,done,close){
   let selected=getMap(id)
   const a={close,choose(){done(selected.id)}}
+  for(let i=0;i<4;i++)a['floor-'+i]=()=>plan(i)
+  function plan(n){
+    const floors=selected.floors
+    $('mapFloors').hidden=!floors
+    $('mapFloors').innerHTML=floors?floors.map((name,i)=>
+      '<button data-action="floor-'+i+'" title="'+name+'" aria-pressed="'+(i===n)+'">'+(i+1)+'F</button>').join(''):''
+    chart($('mapChart').getContext('2d'),selected,true,false,n*FLOOR)
+    $('mapCaption').textContent=selected.code+'　/　'+(floors?(n+1)+'F '+floors[n]:selected.tag)
+    $('mapChart').setAttribute('aria-label',selected.name+(floors?' '+(n+1)+' 楼':'')+'俯视路线图')
+  }
   const cards=maps.map(m=>{
     a['map-'+m.id]=()=>{selected=m;paint()}
     return `<button class="map-card" data-action="map-${m.id}" style="--zone:${m.accent}"><img src="${art[m.id]}" alt=""><span>${m.name}</span>${icon('check')}</button>`
@@ -125,15 +148,17 @@ function mapPicker(id,done,close){
     $('mapArt').src=art[level.id]
     $('mapArt').alt=level.name+' 场景预览'
     $('mapFocus').style.setProperty('--zone',level.accent)
-    $('mapCaption').textContent=level.code+'　/　'+level.tag
     $('mapTitle').textContent=level.name
+    $('mapFeatures').textContent=level.floors?level.floors.length+' 层　·　'+level.shafts.length+' 部电梯　·　双楼梯':''
     $('mapGuide').textContent=level.guide
-    $('mapLegend').innerHTML=(level.ladders.length?'<span>▲ 攀爬梯</span><span>▼ 地道口</span>':'<span>地面路线</span>')+'<b>▥ 补给站</b>'
-    chart($('mapChart').getContext('2d'),level,true)
+    $('mapLegend').innerHTML=level.floors?'<span>▣ 电梯</span><em>▲ 上楼</em><span>▼ 下楼</span><b>▥ 补给站</b>':
+      '<span>▲ 攀爬梯</span>'+(level.ascents.length?'<em>▨ 阶梯 / 坡道</em>':'')+
+      '<span>▼ 地道口</span><b>▥ 补给站</b>'
+    plan(0)
   }
   modal('maps','选择地图',
-    '<div id="mapFocus"><div class="map-photo"><img id="mapArt" alt=""><div><small id="mapCaption"></small><h3 id="mapTitle"></h3></div></div>'+
-    '<div class="map-plan"><canvas width="550" height="510" id="mapChart" aria-label="俯视路线图"></canvas><div id="mapLegend"></div></div></div>'+
+    '<div id="mapFocus"><div class="map-photo"><img id="mapArt" alt=""><b id="mapFeatures"></b><div><small id="mapCaption"></small><h3 id="mapTitle"></h3></div></div>'+
+    '<div class="map-plan"><div id="mapFloors" hidden></div><canvas width="550" height="510" id="mapChart" aria-label="俯视路线图"></canvas><div id="mapLegend"></div></div></div>'+
     '<p id="mapGuide"></p><div class="map-cards">'+cards+'</div>'+btn('choose','确认地图','primary'),a,true)
   paint()
 }
@@ -266,7 +291,7 @@ function help(returnTo=closeDialog){
     tip('每场开始时只收一次配装费。换局、复活和换回本场已购物品免费。阵亡时按 B 或点「换装 8 折」，只对新购物品打折。敌方每减少 1 点战力，我方每人各得 1 金币。点大厅金币余额可查看收支。')+
     tip('在「对战模式」选 1–'+MAX_ROUNDS+' 局。多局对战每局间隔 '+INTERMISSION+' 秒，打满后比较胜局数，胜局相同则平局。个人战绩按整场累计。')+
     tip('P2P 直连对战由在线玩家判定，判定玩家掉线后自动接管。AI 暂代 '+REJOIN_SECONDS+' 秒，原玩家可返回原队伍。每局结算保存在本机，所有页面关闭后不能恢复未完成的战局。')+
-    tip('每局随机投放 3 枚烟雾弹和 3 枚闪光弹，双方共享，不刷新。小地图下方显示场上可捡数量。每种限带 1 枚，按 E 拾取。未用的道具在阵亡或离开时落地。')+
+    tip('室内图每层都有 2 个弹药站、2 枚烟雾弹和 2 枚闪光弹。室外图全场有 4 个弹药站、两种手雷各 3 枚。投掷物随机布置，双方共享，每种限带 1 枚。小地图下方显示全场可捡数量。未用的道具在阵亡或离开时落地。')+
     tip('手持烟雾弹或闪光弹时，左键远投、右键近抛、双键中投。按住并移动鼠标调整方向，圆点标出预计反弹位置，圆环标出预计爆点。松开任一键投出，切换装备可取消。触屏可按住「投掷」或「近抛」拖动瞄准，也可同时按住两键。')+
     tip('两种道具碰墙或落地都会反弹，触点会短暂亮起。撞击声跟随表面材质和碰撞力度变化。闪光弹投出约 1.05 秒后生效，烟雾弹约 1.43 秒后展开。')+
     tip('脉冲弹在爆炸时判定伤害。光球飞行期间可以躲开。爆点 5 米内的敌人会受伤，实体掩体和重生保护可挡住伤害，护甲能吸收一部分。')+
@@ -274,8 +299,10 @@ function help(returnTo=closeDialog){
     tip('青色圆点为烟雾弹，烟幕持续 8 秒。黄色星形为闪光弹。近距离正面受闪时，全白 '+FULL_WHITE_SECONDS+' 秒，随后眩晕 '+DAZE_SECONDS+' 秒。准星随瞄准方向漂移并逐渐回正，耳鸣淡出，其他音效恢复。开启系统的「减少动态效果」可关闭晃动和重影。两种道具都影响自己、队友、对手和 AI，不扣生命或护甲。')+
     tip('绿色补给站位置固定，靠近按 F 补满主副武器弹药，冷却 10 秒。紫色菱形是随机武器，粉色六边形是随机配件，按 E 拾取，取走 20 秒后换位置刷新。配件装在当前主武器或副武器上，同款不重复消耗。')+
     tip('按 G 丢弃当前装备。替换武器时，同栏旧武器会连同弹药与配件落地，显示为金色圆点。触屏点对应按钮。复活时恢复保存的配装。')+
-    tip('◆ 标记队友，▼ 标记对手，◇ 表示重生保护。开火会提前结束保护。更换配装后，下次复活时生效。')+
+    tip('阵亡后在全地图随机选择安全位置复活，室内各楼层均有机会。开局仍在本队基地。复活后有 2 秒保护，开火会提前解除。更换配装后，下次复活时生效。')+
+    tip('◆ 标记队友，▼ 标记对手，◇ 表示重生保护。')+
     tip('朝金色梯子前进可自动攀爬，松开停留，退后下爬，跳跃脱离。沿青色箭头走下坡道进入地下。白昼港的 B1 地道贯穿 03 控制塔下方。小地图上的虚线连接地道两端。')+
+    tip('室内电梯 · 门前按 E 叫梯，进梯后按数字键选层。也能对准实体按钮点左键，触屏可直接点按。门口有人时会保持开启，请先走进轿厢。电梯范围内用 Shift + E 拾取装备，滚轮切换武器。')+
     tip('每队初始战力 '+TEAM_POINTS+'，损失的生命点会扣减全队战力。五档护甲的防御力逐级提升，移动和攀爬速度逐级降低。每次复活补满护甲。生命不高于 '+LOW_HP+' 点时，准星周围会持续出现红色警示。')+
     tip('同一条生命内连续击败对手可获得连杀加成。'+bonusSummary(game.rule())+'，之后保持满级，阵亡清零。')+
     tip('单发需逐次点击，自动可长按。按 V 或点触屏开火模式标签，可将自动武器切为单发。滚轮切换装备。')+

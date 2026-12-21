@@ -34,13 +34,14 @@ function use(m,p){
   assert.notEqual(slot,p.slot)
 }
 
-test('each new round shuffles the six limited pickups across all five maps, with no saved extras',()=>{
+test('each new round shuffles the limited pickups across all maps, with no saved extras',()=>{
   for(const map of maps){
     const a=round(map.id,()=>0),b=round(map.id,()=>.999)
     const select=m=>m.loot.filter(d=>d.source==='limited')
     const left=select(a),right=select(b),zones=utilityZones(map)
-    assert.equal(left.length,6)
-    assert.deepEqual(left.map(i=>i.weapon).sort(),['flash','flash','flash','smoke','smoke','smoke'])
+    const count=map.floors?map.floors.length*2:3
+    assert.equal(left.length,2*count)
+    assert.deepEqual(left.map(i=>i.weapon).sort(),[...Array(count).fill('flash'),...Array(count).fill('smoke')])
     for(const [zone,item] of left.entries()){
       assert.equal(item.zone,zone)
       assert.deepEqual(pos(item),zones[zone][0])
@@ -50,7 +51,7 @@ test('each new round shuffles the six limited pickups across all five maps, with
     }
     for(const p of a.players)assert.deepEqual(p.ammo.slice(4),[0,0])
     assert.deepEqual(JSON.parse(JSON.stringify(a.snapshot())).loot,a.loot)
-    for(const kind of limitedIds)assert.equal(allCharges(a,kind),3)
+    for(const kind of limitedIds)assert.equal(allCharges(a,kind),count)
   }
   assert.deepEqual(validateGear({primary:'smoke',secondary:'flash',mods:{flash:['quiet']}}),validateGear({}))
 })

@@ -11,7 +11,9 @@ function fixture(t,rule){
   for(let i=0;i<10;i++)match.join({name:'Player '+i})
   const [blue,ally,,,,red,second,third]=match.players
   function place(p,z,hp=1){
-    Object.assign(p,{x:8.4,z,shield:0,hp,armor:0})
+    // A random respawn may have been on a platform or facing a side lane.
+    // Stage both opponents on the same firing line for each streak test.
+    Object.assign(p,{x:8.4,y:0,z,yaw:p.team?Math.PI:0,pitch:0,grounded:true,vy:0,shield:0,hp,armor:0})
   }
   function fire(p){
     match.inputs[p.id]=inputFor(p,{fire:true})

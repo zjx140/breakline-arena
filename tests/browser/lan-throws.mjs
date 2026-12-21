@@ -52,7 +52,7 @@ if(process.argv.includes('--host')){
     this.players.forEach((p,i)=>p.bot=flags[i])
     const b=this.projectiles[0]
     if(b){
-      trace.push({tick:this.tickNumber,age:b.age,x:b.x,y:b.y,z:b.z,rotation:b.rotation,bounces:b.bounces})
+      trace.push({tick:this.tickNumber,age:b.age,x:b.x,y:b.y,z:b.z,rotation:b.rotation,bounces:b.bounces,rolling:!!b.rolling})
       if(trace.length===21){
         running=false
         process.send({stage:'sample',id:b.id,tick:this.tickNumber,mode:b.mode,pos:xyz(b)})
@@ -215,7 +215,7 @@ async function main(){
       }))
       const primary=observations[0]
       const hits=primary.events.filter(e=>e.type==='bounce')
-      const path=[...end.trace,...hits,{...end.blast,age:end.blast.endAge}].sort((a,b)=>a.age-b.age)
+      const path=[...end.trace,...hits,{...end.blast,age:end.blast.endAge,rolling:end.blast.endRolling}].sort((a,b)=>a.age-b.age)
       const expected=xyz(end.blast)
       const delta=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]))
       assert.ok(delta(prediction,expected)<1e-6)

@@ -1,6 +1,7 @@
 import { getMap } from './maps.js';
 import { clearView } from './terrain.js';
 import { navigation, followRoute } from './navigation.js';
+import {indoorMove} from './indoor-navigation.js'
 import { weapons } from './gear.js';
 import {smokeBetween} from './utility.js'
 
@@ -38,6 +39,7 @@ function acquire(p, players, b) {
 }
 
 function steer(p, players, b, dt, kind, ranged) {
+  if(b.level.floors)return indoorMove(p,b,dt)
   const {clear}=b.nav
   // A narrow alley can force the strafe direction to alternate every tick.
   // Commit to a street waypoint briefly instead of jittering in place.

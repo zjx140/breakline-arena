@@ -57,10 +57,14 @@
       <div id="stock"><small>场上</small><b>烟 <span id="smokeCount">3</span></b><b>闪 <span id="flashCount">3</span></b></div>
       <div id="cashHud" aria-label="金币余额"><i class="coin" aria-hidden="true"></i><span id="hudCoins"></span></div>
       <div id="routeHint" hidden></div></div>
+    <section id="liftPanel" aria-label="电梯控制" hidden>
+      <div class="lift-state"><b id="liftName"></b><span id="liftText"></span></div>
+      <div id="liftKeys"></div>
+    </section>
     <div id="supplyPanel" hidden>
       <div id="inventoryNotice" role="status" hidden></div>
       <button id="refillAction" hidden><kbd>F</kbd><b>弹药补给</b><span id="refillDetail"></span></button>
-      <button id="lootAction" hidden><kbd>E</kbd><b id="lootName"></b><span id="lootDetail"></span></button>
+      <button id="lootAction" hidden><kbd id="takeKey">E</kbd><b id="lootName"></b><span id="lootDetail"></span></button>
     </div>
     <div id="score"><b id="blue"></b><span><strong id="time">05:00</strong><small>剩余战力</small></span><b id="red"></b></div>
     <div id="roundStatus" hidden><span id="blueWins"></span><strong id="roundNo"></strong><span id="redWins"></span></div>

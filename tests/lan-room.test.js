@@ -38,7 +38,7 @@ async function connect(host,room,mapId,n,signal){
   return {ws,send,receive,id:ready.id,close(){messages.return();ws.terminate()}}
 }
 
-test('five maps, ten simultaneous WebSocket seats, delayed receiver, synchronized volleys, drops and bot handoff',
+test('all maps, ten simultaneous WebSocket seats, delayed receiver, synchronized volleys, drops and bot handoff',
   {timeout:75000},async t=>{
     const host=await start(t)
     for(const [index,map] of maps.entries()){
@@ -84,7 +84,8 @@ test('five maps, ten simultaneous WebSocket seats, delayed receiver, synchronize
         await next()
         const original=s
         assert.equal(s.players.filter(p=>!p.bot).length,10)
-        assert.equal(s.loot.length,18)
+        const initialLoot=map.floors?12+4*map.floors.length:18
+        assert.equal(s.loot.length,initialLoot)
         assert.ok(s.stations.length)
         assert.equal(s.roundCount,3)
         const slow=peers.at(-1)
@@ -133,13 +134,13 @@ test('five maps, ten simultaneous WebSocket seats, delayed receiver, synchronize
         }
         itemAction('drop',undefined,s.round+1)
         await next()
-        assert.equal(s.loot.length,18)
+        assert.equal(s.loot.length,initialLoot)
         itemAction('drop')
-        await until(f=>f.loot.length===19)
+        await until(f=>f.loot.length===initialLoot+1)
         const drop=s.loot.find(i=>i.source==='drop')
         assert.equal(drop.droppedBy,0)
         itemAction('take',drop.id)
-        await until(f=>f.loot.length===18)
+        await until(f=>f.loot.length===initialLoot)
         assert.equal(s.players[0].primary,drop.weapon)
         const old=s.players[9].seat
         peers.pop().close()

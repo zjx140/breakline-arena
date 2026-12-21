@@ -79,7 +79,7 @@ test('soft floor contacts settle without repeated clicks and can still roll into
   assert.ok(Math.abs(b.y-r)<.001&&Math.abs(b.dy)<.1)
 })
 
-test('all five maps keep the game spheres out of solid walls, ceilings and floors',()=>{
+test('all maps keep the game spheres out of solid walls, ceilings and floors',()=>{
   for(const level of maps){
     const room=new Match(1,level.id)
     for(const spawn of level.spawns.flat())for(const pitch of [-1,-.2,.35])for(let i=0;i<8;i++){

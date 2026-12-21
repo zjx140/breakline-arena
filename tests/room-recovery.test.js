@@ -68,7 +68,7 @@ test('a stand-in with no guns or blade does not consume limited items or freeze 
   m.leave(p.id)
   assert.equal(m.loot.filter(d=>d.weapon==='flash'&&d.source==='drop').length,1)
 })
-test('all five maps retain exact match, loot, flying projectiles and the original paid respawn gear',async()=>{
+test('all maps retain exact match, loot, flying projectiles and the original paid respawn gear',async()=>{
   for(const map of maps){
     const {room,sim,a,b,transport}=setup(map.id)
     const p=a.actor

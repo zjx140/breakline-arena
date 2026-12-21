@@ -1,4 +1,5 @@
 import {STEP} from './match.js'
+import {interpolateLifts} from './lifts.js'
 import {current} from './gear.js'
 import {RESPAWN} from './rules.js'
 import {flightPosition,pulsePosition,SMOKE_SECONDS,EXPLOSION_SECONDS} from './utility.js'
@@ -105,7 +106,7 @@ function effectsAt(a,b,tick,t,lag){
       if(e.endTrail){
         for(const sample of e.endTrail)if(sample.age>p.age)trail.push(sample)
       }else if(turn&&turn.age<e.endAge)trail.push(turn)
-      trail.push({x:e.x,y:e.y,z:e.z,age:e.endAge})
+      trail.push({x:e.x,y:e.y,z:e.z,age:e.endAge,rolling:e.endRolling})
       const end={...p,age:e.endAge,trail,rotation:e.endRotation??p.rotation,
         lastBounce:turn??p.lastBounce,bounces:p.bounces+Number(!!turn)}
       const fraction=Math.min(1,elapsed/(e.endAge-p.age))
@@ -240,6 +241,6 @@ export class RoomTimeline{
     }
     // The throw validator must use the same two positions as the guide.
     const poseFrom=b.motionSamples?Math.floor(tick):a.tick,poseTo=b.motionSamples?Math.ceil(tick):b.tick
-    return {...b,...effects,tick,poseFrom,poseTo,players,score,bursts:effects.explosions.filter(e=>e.kind==='flash')}
+    return {...b,...effects,tick,poseFrom,poseTo,players,score,lifts:interpolateLifts(a.lifts,b.lifts,t),bursts:effects.explosions.filter(e=>e.kind==='flash')}
   }
 }

@@ -320,7 +320,7 @@ class ThrowGuide extends T.Group{
     this.add(this.line,this.marker,...this.dots)
   }
   update(level,p,kind,request,camera){
-    const key=[level.id,p.x,p.y,p.z,p.blind,kind,request.mode,request.yaw,request.pitch].join('/')
+    const key=[level.id,level.liftRevision,p.x,p.y,p.z,p.blind,kind,request.mode,request.yaw,request.pitch].join('/')
     if(this.key!==key){
       this.key=key
       const {points,contacts,end}=previewThrow(level,p,kind,request)

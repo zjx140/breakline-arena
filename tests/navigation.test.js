@@ -4,13 +4,24 @@ import { Match, STEP } from '../src/match.js'
 import { botInput } from '../src/bots.js'
 import { maps } from '../src/maps.js'
 import { along, overlaps, tunnelAt } from '../src/terrain.js'
+import { navigation } from '../src/navigation.js'
 
 function seed(t){
   let s=49342
   t.mock.method(Math,'random',()=>((s=(Math.imul(s,1664525)+1013904223)>>>0)/4294967296))
 }
 
-for(const level of maps){
+test('orbital · both corners of the hub let bots continue around the west wall',()=>{
+  const nav=navigation(maps.find(m=>m.id==='orbital'))
+  for(const s of [-1,1]){
+    const p={x:-3.67,z:3.67*s},goal={x:-12,z:-8*s}
+    const next=nav.waypoint(p,goal)
+    assert.ok(Math.hypot(next.x-p.x,next.z-p.z)>.17)
+    assert.ok(nav.clear(p,next,.35))
+  }
+})
+
+for(const level of maps.filter(level=>!level.floors)){
   test(level.id+': both squads use ramps, isolated roofs and linked bridges without teleporting',t=>{
     seed(t)
     const m=new Match(1,level.id)

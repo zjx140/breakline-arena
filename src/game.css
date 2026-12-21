@@ -404,13 +404,23 @@ tr.self{color:#fff4ce;background:#ff834522}
 .map-photo div{position:absolute;inset:auto 0 0;padding:42px 22px 15px;background:linear-gradient(transparent,#041127eb);text-shadow:0 2px 3px #001022}
 .map-photo small{font-size:13px;font-weight:800;letter-spacing:.12em;color:var(--zone)}
 .map-photo h3{font-size:clamp(24px,2.5vw,46px);font-weight:950;letter-spacing:.06em;margin:2px 0 0;color:white;transform:skew(-6deg)}
-#mapChart{width:100%;max-height:clamp(170px,32vh,276px);display:block;object-fit:contain}
-#mapLegend{padding:7px 4px;display:flex;align-items:center;justify-content:space-evenly;border-top:1px solid #ffffff1a;font-weight:700;font-size:12px}
+#mapChart{width:100%;max-height:clamp(155px,27.2dvh,255px);display:block;object-fit:contain}
+.map-plan{position:relative}
+#mapFeatures{position:absolute;left:14px;top:13px;background:#081827e8;border-left:3px solid var(--zone);padding:7px 11px;font-size:13px;color:#ecf5ff}
+#mapFeatures:empty{display:none}
+#mapFloors{position:absolute;left:6px;top:4px;bottom:34px;display:flex;flex-direction:column-reverse;align-items:center;justify-content:center;gap:4px}
+#mapFloors button{min-height:0;flex:1;max-height:40px;width:37px;padding:0;font-size:13px;background:#183652;color:#cde4fa}
+#mapFloors button:is(:hover,[aria-pressed=true]){background:var(--zone);color:#0b1b30}
+#mapFloors:not([hidden])+#mapChart{margin-left:47px;width:calc(100% - 47px)}
+#mapLegend{padding:7px 4px;display:flex;align-items:center;justify-content:space-evenly;flex-wrap:wrap;gap:3px 7px;border-top:1px solid #ffffff1a;font-weight:700;font-size:12px}
+#mapLegend em{font-style:normal;color:#fff1b1}
+#mapLegend>*{white-space:nowrap}
 #mapLegend span:first-child{color:#ffcf61}
 #mapLegend span:last-of-type{color:var(--ice)}
 #mapGuide{margin:13px 0 16px;font-size:15px;color:#dbebfa}
-.map-cards{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
-.map-card{min-width:0;min-height:85px;aspect-ratio:1.54;padding:0;background:var(--ink);border:2px solid transparent}
+.map-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.map-card{min-width:0;min-height:56px;height:clamp(56px,9.3dvh,103px);padding:0;background:var(--ink);border:2px solid transparent;container-type:inline-size}
+.panel:has(#mapFocus) .primary{margin-top:14px}
 .map-card img{filter:brightness(.78);transition:filter .2s,transform .2s}
 .map-card:hover img,.map-card[aria-pressed=true] img{filter:none;transform:scale(1.04)}
 .map-card span{position:absolute;inset:auto 0 0;letter-spacing:1px;font-size:15px;text-align:left;padding:22px 9px 8px;background:linear-gradient(transparent,#040f21ef);color:white}
@@ -424,8 +434,9 @@ tr.self{color:#fff4ce;background:#ff834522}
 @media(max-width:930px){#routeHint{font-size:12px}}
 @media(max-width:720px){
   .map-cards{gap:5px}
-  .map-card{min-height:65px;aspect-ratio:1}
-  .map-card span{font-size:12px;letter-spacing:0;padding:16px 3px 5px;text-align:center}
+  .map-card{min-height:47px;height:clamp(47px,7.35dvh,76px)}
+  .map-card span{font-size:min(12px,21cqi);letter-spacing:0;padding:16px 1px 5px;text-align:center;white-space:nowrap}
+  .map-card[data-action=map-foundry] span{font-size:min(12px,18.4cqi)}
   .map-card svg{width:17px;height:17px;top:4px;right:4px}
   #mapFocus{grid-template-columns:1.55fr 1fr;gap:7px}
   #mapGuide{font-size:13px;margin:9px 0;line-height:1.6}
@@ -437,23 +448,59 @@ tr.self{color:#fff4ce;background:#ff834522}
 }
 @media(max-width:530px) and (orientation:portrait){
   #mapFocus{grid-template-columns:1fr}
-  .map-photo{height:clamp(105px,20vh,185px)}
-  #mapChart{max-height:clamp(124px,23vh,215px)}
+  .map-photo{height:clamp(105px,18vh,156px)}
+  #mapChart{max-height:clamp(124px,20vh,183px)}
+  #mapFeatures{font-size:11px;left:8px;top:7px;padding:4px 7px}
   .map-card{aspect-ratio:auto}
   #mapLegend{font-size:12px}
   .panel:has(#mapFocus){padding:12px}
   .panel:has(#mapFocus) .top{margin-bottom:9px;padding-bottom:6px}
   .panel:has(#mapFocus) .primary{margin-top:10px}
 }
-@media(max-height:520px){
-  .panel:has(#mapFocus){padding:9px 15px}
-  .panel:has(#mapFocus) .top{margin:0 0 6px;padding:0;border:0}
-  #mapChart{max-height:30vh}
-  #mapLegend{padding:2px 1px;font-size:11px}
-  .map-card{min-height:54px;aspect-ratio:auto;height:16vh}
-  .map-card span{font-size:13px;padding:10px}
-  #mapGuide{font-size:12px;line-height:1.4;margin:6px 0}
-  .panel:has(#mapFocus) .primary{margin-top:6px;padding:6px;min-height:40px}
+@media(max-height:720px) and (min-width:531px){
+  .panel:has(#mapFocus){padding:13px 18px}
+  .panel:has(#mapFocus) .top{margin-bottom:8px;padding-bottom:6px}
+  #mapChart{max-height:25vh}
+  #mapGuide{font-size:14px;margin:9px 0}
+  #mapLegend{font-size:11px;padding:5px 2px}
+}
+@media(max-width:530px) and (max-height:720px) and (orientation:portrait){
+  .panel:has(#mapFocus){padding:9px}
+  .map-photo{height:15dvh}
+  #mapChart{max-height:17.7dvh}
+  #mapLegend{font-size:10px}
+  .map-card{height:7.4dvh;min-height:41px}
+  #mapGuide{margin:5px 0;font-size:12px}
+  .panel:has(#mapFocus) .primary{min-height:42px;padding:6px}
+}
+@media(max-height:520px) and (orientation:landscape){
+  .panel:has(#mapFocus){padding:6px 13px}
+  .panel:has(#mapFocus) .top{margin:0 0 5px;padding:0;border:0}
+  .panel:has(#mapFocus) .top .icon{height:34px;min-height:34px;width:36px}
+  #body:has(#mapFocus){display:grid;grid-template-columns:1fr 23%;gap:6px 12px;align-items:center}
+  #mapFocus,.map-cards{grid-column:1/-1;gap:5px}
+  #mapFocus{grid-template-columns:2fr 1fr}
+  #mapChart{max-height:22dvh}
+  #mapFeatures{font-size:10px;left:8px;top:6px;padding:3px 6px}
+  #mapFloors{display:grid;grid-template-columns:repeat(2,1fr);bottom:23px;gap:3px;align-content:center}
+  #mapFloors button{width:31px;height:28px;font-size:12px}
+  #mapFloors:not([hidden])+#mapChart{margin-left:76px;width:calc(100% - 76px)}
+  #mapLegend{padding:2px 1px;font-size:10px;gap:1px}
+  .map-photo{height:100%}
+  .map-photo div{padding:18px 12px 7px}
+  .map-cards{grid-row:2}
+  .map-card{min-height:36px;aspect-ratio:auto;height:11.6dvh}
+  .map-card span{font-size:12px;padding:10px 3px 4px;text-align:center}
+  #mapGuide{font-size:12px;line-height:1.4;margin:0}
+  .panel:has(#mapFocus) .primary{margin:0;padding:6px;min-height:40px}
+}
+@media(max-height:350px) and (orientation:landscape){
+  #mapChart{max-height:19dvh}
+  #mapFocus{grid-template-columns:1.45fr 1fr}
+  #body:has(#mapFocus){row-gap:3px}
+  .map-card{height:36px}
+  .panel:has(#mapFocus) .top h2{font-size:19px}
+  #mapGuide{font-size:11px}
 }
 
 /* Armor selection and active suit readout */
@@ -547,6 +594,22 @@ tr.self{color:#fff4ce;background:#ff834522}
 #slots .vacant{color:#b7c4cfaa;background:#09132166}
 #slots small{display:block;color:#ecf2fb;font-size:12px;text-shadow:0 1px 3px #000,0 1px 5px #081d32}
 #supplyPanel{bottom:9%;left:50%;transform:translateX(-50%);display:grid;justify-items:center;gap:6px}
+#liftPanel{top:61%;left:50%;transform:translateX(-50%);display:grid;gap:6px;min-width:198px;padding:8px;background:linear-gradient(118deg,#061626f5,#112942ed);border:1px solid #79ddfb61;border-top:3px solid #68e6ff;box-shadow:0 7px 22px #020e1b40;font-size:13px;z-index:2}
+.lift-state,#liftKeys{display:flex;align-items:center;gap:5px}
+.lift-state{justify-content:space-between;padding:0 3px}
+#liftName{color:#8ef0ff}
+#liftKeys button{background:#264460;color:#f4fbff;font-weight:800;min-width:41px;min-height:38px;padding:4px 7px;flex:1;white-space:nowrap;pointer-events:auto;touch-action:manipulation}
+#liftKeys button.current{background:#137886}
+#liftKeys button.queued,#liftKeys button:active{background:#ffb553;color:#122034;text-shadow:none}
+#liftKeys button:only-child{background:#8be9ff;color:#071d2b}
+#liftKeys kbd{background:#102b42;color:white;padding:3px 7px;font-weight:800;border:0}
+#game:has(#touch:not([hidden])) #liftKeys button{min-height:44px;min-width:44px}
+@media(min-width:800px) and (min-height:550px){
+  #game:has(#touch[hidden]) #liftPanel.in-car{top:56%;left:3%;transform:none}
+}
+#game:has(#liftPanel:not([hidden])) #supplyPanel{bottom:3%}
+@media(max-height:580px){#liftPanel{top:55%;padding:5px;gap:3px;font-size:12px}#liftKeys button{min-height:33px}}
+@media(max-width:540px) and (orientation:portrait){#liftPanel{top:54%}#game:has(#liftPanel:not([hidden])) #supplyPanel{bottom:19%}}
 #supplyPanel button{min-width:268px;justify-content:flex-start;gap:11px;min-height:46px;padding:7px 14px 7px 10px;background:linear-gradient(100deg,#08162df7,#101f34ea);border:1px solid #809cc984;border-left:4px solid var(--mark);box-shadow:0 4px 14px #08162d60;border-radius:3px;white-space:nowrap;font-size:15px}
 #supplyPanel kbd{font:800 15px Arial;padding:5px 9px;background:var(--mark);color:#0a1420;text-shadow:none;border:0}
 #supplyPanel span{font-size:13px;font-weight:500;color:#cee0f7;margin-left:auto}

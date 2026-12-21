@@ -7,8 +7,9 @@ import {board, lobby} from './menu.js'
 import {regions,MAX_HP,armorFor,LOW_HP,TEAM_POINTS} from './rules.js'
 import {resetAlert,triggerAlert,updateAlert} from './alert.js'
 import {getMap} from './maps.js'
+import {FLOOR,liftAccess,liftName,liftStatus,storey,doorBlocked} from './lifts.js'
 import {STEP} from './match.js'
-import {tunnelAt} from './terrain.js'
+import {tunnelAt,overlaps} from './terrain.js'
 import {resetStreaks,announceStreak,showStreakMeter} from './streak.js'
 
 let feed,killer,notice,impact,step,html,reticle,inventoryTime,prompt
@@ -22,6 +23,35 @@ export function inventoryNotice(message){
 // a pickup prompt and the key/touch event. The host still validates reach.
 export function shownTarget(action,p){
   if(prompt?.life===p.life&&prompt.version===p.inventoryVersion)return prompt[action]
+}
+let lastLift='',previousDoors=[]
+function updateLifts(state,p,level,touch){
+  const access=liftAccess(level,state.lifts,p)
+  set('takeKey',access?'Shift+E':'E')
+  $('liftPanel').hidden=!access||state.finished||!!state.intermission
+  if(!access||state.finished||state.intermission){lastLift='';return}
+  const {id,car,inside,floor}=access
+  $('liftPanel').classList.toggle('in-car',inside)
+  const queued=n=>car.queue.includes(n)||car.phase==='moving'&&car.to===n
+  const at=Math.round(car.y/FLOOR)
+  const status=liftStatus(car)
+  const title=liftName(id)+' 梯　'+(at+1)+'F'
+  set('liftName',title)
+  const blocked=car.phase==='open'&&car.at===floor&&doorBlocked(level.shafts[id],car,state.players)
+  set('liftText',blocked?'请避开门口':car.phase==='moving'?status+' → '+(car.to+1)+'F':
+    inside&&car.phase!=='closing'?(touch?'点击选层':'按数字键选层'):
+    car.at!==floor?(queued(floor)?'请稍候':'待梯'):car.phase==='idle'?'可呼叫':status)
+  const key=[id,inside,floor,car.phase,car.to,...car.queue].join('/')
+  if(key!==lastLift){
+    const button=(i,label)=>'<button type="button" data-lift="'+id+'" data-floor="'+i+'" class="'+
+      (queued(i)?'queued':i===car.at&&car.phase!=='moving'?'current':'')+'" aria-label="'+
+      (inside?'前往'+(i+1)+'楼':liftName(id)+'梯呼叫')+'">'+label+'</button>'
+    const call=queued(floor)?'已呼叫':car.at===floor&&car.phase==='open'?'保持开门':'呼叫电梯'
+    $('liftKeys').innerHTML=inside?level.floors.map((_,i)=>button(i,(i+1)+'F')).join(''):
+      button(floor,(touch?'':'<kbd>E</kbd>')+call)
+    lastLift=key
+  }
+  return access
 }
 function updateSupplies(state,p,level,dt){
   const station=nearby(p,state.stations,level)
@@ -85,6 +115,8 @@ function updateVision(state,p,vision){
   set('smokeCount',smoke);set('flashCount',flash)
 }
 export function resetHud(){
+  lastLift='';previousDoors=[]
+  $('liftPanel').hidden=true
   prompt=null
   feed=[];killer='';notice=0;impact=0;step=0;html=''
   inventoryTime=0
@@ -201,13 +233,28 @@ export function hud(state,p,dt,tab,age,touch,vision,throwMode=null){
   set('info',p.hp<=0?'':p.reload>0?'换弹中  '+(Math.ceil(p.reload*10-1e-9)/10).toFixed(1)+' 秒':p.shield>0?'重生保护  '+p.shield.toFixed(1)+' s':
     p.slot===EMPTY_SLOT?'空手 · 靠近地面装备拾取':
     p.slot<2&&!p.reserve[p.slot]&&!p.ammo[p.slot]?'弹药耗尽 · 前往绿色补给站':'')
-  const level=getMap(state.mapId)
+  const level=vision.level??getMap(state.mapId)
   updateSupplies(state,p,level,dt)
+  const lift=updateLifts(state,p,level,touch)
+  if(state.lifts)for(const [i,c] of state.lifts.entries()){
+    if(previousDoors[i]==='moving'&&c.phase==='opening'){
+      const s=level.shafts[i]
+      const gain=1-Math.hypot(p.x-s.x,p.z-s.z,p.y-c.y)/14
+      if(gain>0&&Math.abs(p.y-c.y)<2&&p.hp>0)fx('arrival',gain)
+    }
+    previousDoors[i]=c.phase
+  }
   set('location',level.name+' · '+(p.team?'赤焰队':'蓝锋队')+(lobby.mode?' #'+lobby.room:''))
   let route=''
   if(p.hp>0){
-    if(p.climbing)route='攀爬中　'+Math.round(p.y/level.ladders[p.climbing-1].h*100)+'%'
+    const rise=p.grounded&&p.y>0&&level.ascents.find(a=>p.y>=a.bottom&&p.y<=a.bottom+a.h&&overlaps(a,p.x,p.z))
+    if(level.floors){
+      const n=lift?.inside?Math.round(lift.car.y/FLOOR):storey(level,p.y)
+      route=(n+1)+'F · '+(rise?'楼梯间':level.floors[n])
+    }else if(p.climbing)route='攀爬中　'+Math.round(p.y/level.ladders[p.climbing-1].h*100)+'%'
     else if(p.y<-.23&&tunnelAt(level,p.x,p.z))route='地下通道'
+    else if(rise)route=rise.steps?'阶梯':'斜坡'
+    else if(level.ascents.length&&p.grounded&&level.boxes.some(b=>b.kind==='walk'&&p.y>=b.h&&overlaps(b,p.x,p.z)))route='高架桥'
     else if(p.y>2.5&&p.grounded)route='高处平台'
     else if(level.ladders.some(l=>{
       const x=p.x-l.x,z=p.z-l.z
@@ -231,9 +278,9 @@ export function hud(state,p,dt,tab,age,touch,vision,throwMode=null){
     return '<div class="'+(!full?'vacant':i===p.slot?'active':'')+'">'+(full?weapons[k].name:'空位')+'　'+(i+1)+'</div>'
   }).join('')+(p.slot!==EMPTY_SLOT?'<small>G　丢弃当前装备</small>':'')
   if(html!==slots){$('slots').innerHTML=slots;html=slots}
-  $('hint').hidden=age>8||p.hp===0||!$('supplyPanel').hidden
+  $('hint').hidden=age>8||p.hp===0||!$('supplyPanel').hidden||!!lift
   set('hint',age<3?(touch?'靠近物品点按拾取，切换后可投掷':'F 补弹　 E 拾取　 G 丢弃　 5 烟雾弹　 6 闪光弹'):
-    age>5.5?'金色梯子可攀爬　青色入口通往地下':touch?'左侧移动　右侧转向':'WASD 移动　 R 换弹　 Tab 战绩　 Esc 菜单')
+    age>5.5?(level.floors?touch?'靠近电梯点按呼叫，进梯后点楼层':'电梯门前按 E 呼叫，进梯后按数字选层':'金色梯子可攀爬　青色入口通往地下'):touch?'左侧移动　右侧转向':'WASD 移动　 R 换弹　 Tab 战绩　 Esc 菜单')
   $('scores').hidden=!tab
   if(tab)$('board').innerHTML=board(state,p)
   if(p.moving&&p.hp>0&&p.grounded&&(step-=dt)<=0){fx('step',.45);step=.36}

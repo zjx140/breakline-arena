@@ -2,6 +2,7 @@ import {HALF_X,HALF_Z} from './level.js'
 import {clearView} from './terrain.js'
 import {STEP} from './rules.js'
 import {advanceBall,BALL_RADIUS,GRAVITY} from './bounce.js'
+import {ascentHeight} from './ascents.js'
 
 // Only game coordinates and the authoritative match clock enter the effects.
 // Their lifetime is independent of the owner's connection and respawns.
@@ -60,6 +61,9 @@ export function cloudRadius(c){
 // The renderer and visibility queries clip to the same bounds.
 function fogBounds(level,x,y,z){
   const lo=[-HALF_X,-6,-HALF_Z],hi=[HALF_X,24,HALF_Z]
+  if(y>=0)for(const a of level.ramps??[]){
+    if(Math.abs(x-a.x)<=a.w/2&&Math.abs(z-a.z)<=a.d/2)lo[1]=Math.max(lo[1],ascentHeight(a,x,z))
+  }
   for(const b of level.solids){
     const left=b.x-b.w/2,right=b.x+b.w/2,front=b.z-b.d/2,back=b.z+b.d/2
     const inX=x>=left&&x<=right,inZ=z>=front&&z<=back
@@ -126,7 +130,7 @@ export function launch(match,p,kind,request){
 // consume stock, allocate a live projectile ID or emit a room sound.
 export function previewThrow(level,p,kind,request){
   const ball=thrownBall(p,kind,request)
-  const point=()=>({x:ball.x,y:ball.y,z:ball.z,age:ball.age})
+  const point=()=>({x:ball.x,y:ball.y,z:ball.z,age:ball.age,rolling:ball.rolling?true:undefined})
   const points=[point()]
   const contacts=[]
   const preview={level,emit(hit){points.push(hit);contacts.push(hit)}}
@@ -143,15 +147,19 @@ export function previewThrow(level,p,kind,request){
 function rememberFlight(ball,dt){
   const {age,x,y,z,dx,dz,trail,lastBounce:hit}=ball
   if(hit&&hit.age>trail.at(-1)?.age&&hit.age<age)trail.push({age:hit.age,x:hit.x,y:hit.y,z:hit.z})
-  trail.push({age,x,y,z})
+  trail.push({age,x,y,z,rolling:ball.rolling?true:undefined})
   while(trail.length>2&&trail[1].age<age-.14)trail.shift()
-  const speed=Math.hypot(dx,dz)
+  // Rolling spin uses the supporting face, including a change of direction
+  // at the apex of a short uphill roll. Airborne throws keep their slow spin.
+  const n=ball.rolling
+  const ax=n?n.ny*dz-n.nz*ball.dy:dz,ay=n?n.nz*dx-n.nx*dz:0,az=n?n.nx*ball.dy-n.ny*dx:-dx
+  const speed=Math.hypot(ax,ay,az)
   if(speed<.01||!dt)return
   // Accumulate the spin here so a missed frame at a turn cannot change it.
-  const half=Math.min(10,speed/BALL_RADIUS)*dt/2
-  const a=Math.sin(half)*dz/speed,b=-Math.sin(half)*dx/speed,c=Math.cos(half)
+  const half=(n?speed/BALL_RADIUS:Math.min(10,speed/BALL_RADIUS))*dt/2
+  const scale=Math.sin(half)/speed,a=scale*ax,b=scale*az,u=scale*ay,c=Math.cos(half)
   const [i,j,k,w]=ball.rotation
-  ball.rotation=[c*i+a*w-b*j,c*j+b*i-a*k,c*k+b*w+a*j,c*w-a*i-b*k]
+  ball.rotation=[c*i+a*w+u*k-b*j,c*j+b*i-a*k+u*w,c*k+b*w+a*j-u*i,c*w-a*i-b*k-u*j]
 }
 
 export function flightPosition(trail,age){
@@ -160,7 +168,7 @@ export function flightPosition(trail,age){
     const a=trail[i-1],b=trail[i]
     if(age<a.age)continue
     const t=clamp01((age-a.age)/(b.age-a.age||1))
-    const lift=GRAVITY*(b.age-a.age)**2*t*(1-t)/2
+    const lift=a.rolling&&b.rolling?0:GRAVITY*(b.age-a.age)**2*t*(1-t)/2
     return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t+lift,z:a.z+(b.z-a.z)*t}
   }
   return trail[0]
@@ -173,7 +181,7 @@ function explode(match,ball){
   const contact=lastBounce&&age-lastBounce.age<.08?lastBounce:undefined
   const endTrail=ball.trail?.slice(-7,-1)
   match.explosions.push({id,kind,mode:ball.mode,owner,seat,life,x,y,z,age:0,tick:match.tickNumber,endAge:age,
-    contact,endTrail,endRotation:ball.rotation})
+    contact,endTrail,endRotation:ball.rotation,endRolling:ball.rolling?true:undefined})
   match.emit({type:'effect',id:owner,seat,life,projectile:id,weapon:kind,mode:ball.mode,x,y,z})
 }
 

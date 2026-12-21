@@ -91,10 +91,13 @@ export class Supplies {
     // Two copies of each module, with no fixed type tied to either base.
     const bag=[...modIds,...modIds]
     zones.forEach((_,i)=>this.stockMod(i,bag.splice(Math.floor(random()*bag.length),1)[0]))
-    // This is the only source of new utility charges. Both teams see
-    // the same six instances. Transfers never enter the refresh queue.
-    const pool=limitedIds.flatMap(id=>[id,id,id])
+    // Each storey draws from its own bag to guarantee both types are
+    // available. Transfers, deaths and seat changes never refill a bag.
+    const bags=new Map()
     utilityZones(level).forEach((points,zone)=>{
+      const key=level.floors?points[0].y:0
+      if(!bags.has(key))bags.set(key,limitedIds.flatMap(id=>Array(level.floors?2:3).fill(id)))
+      const pool=bags.get(key)
       const weapon=pool.splice(Math.floor(random()*pool.length),1)[0]
       const where=randomItem(points,random)
       this.loot.push({id:this.nextId++,source:'limited',zone,...where,weapon,ammo:1,reserve:0,mods:[]})
