@@ -1,10 +1,13 @@
 {
   "name": "breakline-arena",
-  "version": "1.3.1",
+  "version": "2.0.0-accounts.1",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "backup": "node --env-file-if-exists=server.env scripts/backup-accounts.mjs",
+    "test:accounts": "node --test tests/accounts.test.js tests/accounts-http.test.js && node tests/browser/accounts.mjs",
+    "test:accounts-full": "node tests/browser/accounts.mjs --full",
     "test:maps": "node --test tests/maps.test.js tests/navigation.test.js tests/supply-layout.test.js tests/ascents.test.js tests/indoor.test.js tests/lifts.test.js && node tests/browser/maps.mjs && node tests/browser/harbor.mjs",
     "test:lifts": "node --test tests/indoor.test.js tests/lifts.test.js && node tests/browser/indoor-touch.mjs && node tests/browser/p2p-lifts.mjs && node tests/browser/p2p-atria.mjs",
     "test:maps-p2p": "node tests/browser/p2p-maps.mjs",
@@ -38,9 +41,9 @@
     "test:lan-blasts": "node --test tests/pulse-impact.test.js tests/utility.test.js tests/lan-sync.test.js && node tests/browser/lan-blasts.mjs && node tests/browser/lan-blasts.mjs --live && node tests/browser/lan-blasts.mjs --live --lag",
     "test:lan-pulse-dodge": "node --test tests/pulse-dodge.test.js tests/pulse-impact.test.js && node tests/browser/lan-pulse-dodge.mjs --matrix && node tests/browser/lan-pulse-dodge.mjs --full",
     "previews": "node scripts/previews.mjs",
-    "start": "node server.mjs",
-    "dev": "node build.mjs && node server.mjs",
-    "lan": "node server.mjs --lan",
+    "start": "node --env-file-if-exists=server.env server.mjs",
+    "dev": "node build.mjs && node --env-file-if-exists=server.env server.mjs",
+    "lan": "node --env-file-if-exists=server.env server.mjs --lan",
     "test": "node --test tests/*.test.js",
     "test:browser": "node tests/browser/look-mouse.mjs && node tests/browser/look-touch.mjs && node tests/browser/supplies.mjs && node tests/browser/utility.mjs && node tests/browser/bounce.mjs && node tests/browser/ricochet.mjs && node tests/browser/utility-visibility.mjs && node tests/browser/daze.mjs && node tests/browser/stability.mjs && node tests/browser/flash-audio.mjs && node tests/browser/smoke-audio.mjs && node tests/browser/armor.mjs && node tests/browser/play.mjs && node tests/browser/reticle.mjs && node tests/browser/reload.mjs && node tests/browser/touch.mjs && node tests/browser/modules.mjs && node tests/browser/cores.mjs && node tests/browser/maps.mjs && node tests/browser/harbor.mjs && node tests/browser/net.mjs && node tests/browser/lan-shot-audio.mjs --quick && node tests/browser/lan-poses.mjs && node tests/browser/lan-effects.mjs && node tests/browser/music.mjs && node tests/browser/combat.mjs && node tests/browser/streak.mjs && node tests/browser/results.mjs && node tests/browser/full.mjs && node tests/browser/rounds.mjs && node tests/browser/rounds-solo.mjs && node tests/browser/economy.mjs && node tests/browser/lan-payouts.mjs && node tests/browser/wallet-recovery.mjs"
   },

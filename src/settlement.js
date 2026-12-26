@@ -28,16 +28,18 @@ export function finalResult(state,me){
 
 // Reconstruct purchases against this device's last settled balance. No
 // unfinished purchases, private wallet history or identifiers go to a peer.
-export function applyReceipt(base,row,score,team){
+export function applyReceipt(base,row,score,team,record){
   const wallet=account(base)
   const opening=wallet.balance
   const purchases=row.purchases??[]
   let aid=purchases.some(p=>p.kind==='entry')?relieve(wallet,row.round):0
+  if(aid)record?.(wallet.entries[0])
   let spent=0
-  for(const {kind,cost} of purchases){
+  for(const {kind,cost,gear,items} of purchases){
     if(!['entry','discount','change'].includes(kind)||!Number.isSafeInteger(cost)||cost<=0)
       throw Error('无效的装备费用')
-    post(wallet,kind,-cost,row.round)
+    const payment=post(wallet,kind,-cost,row.round)
+    record?.({...payment,gear,items})
     spent+=cost
   }
   if(spent!==row.spent)throw Error('装备费用不一致')
@@ -46,8 +48,11 @@ export function applyReceipt(base,row,score,team){
   if(closed){
     if(earned!==row.earned)throw Error('战力收入不一致')
     const entry=post(wallet,'income',earned,row.round)
-    aid+=relieve(wallet,row.round)
+    const subsidy=relieve(wallet,row.round)
+    aid+=subsidy
     entry.receipt={opening,spent,aid,balance:wallet.balance}
+    record?.(entry)
+    if(subsidy)record?.(wallet.entries[0])
   }
   return {wallet,receipt:{round:row.round,opening,spent,saved:row.saved,earned,aid,
     balance:wallet.balance,closed,absent:!!row.absent,budget:!!row.budget}}

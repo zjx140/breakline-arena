@@ -1,0 +1,6 @@
+{$GAME_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy center:5173 {
+        header_up X-Breakline-Client {remote_host}
+    }
+}

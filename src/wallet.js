@@ -1,12 +1,13 @@
 import {account,relieve,RoundBook} from './economy.js'
 import {applyReceipt,finalResult,scorecard} from './settlement.js'
+import {centered,cloud} from './account-client.js'
 
 const localKey='breakline-coins-v1',networkKey='breakline-room-coins-v1'
 const playerKey='breakline-player-v1'
 const pending=new Map()
 const backupKey=key=>key+'-pending'
 let reservation,request=0
-for(const key of [localKey,networkKey,playerKey]){
+for(const key of centered?[localKey]:[localKey,networkKey,playerKey]){
   try{
     const copy=JSON.parse(sessionStorage.getItem(backupKey(key)))
     if(copy!=null)pending.set(key,copy)
@@ -27,6 +28,7 @@ function write(key,data){
   }
 }
 export function walletPending(network){
+  if(centered&&network)return !!cloud.pending
   return pending.has(network?networkKey:localKey)||!!network&&pending.has(playerKey)
 }
 export function playerId(){
@@ -41,37 +43,38 @@ function load(key){
   const value=read(key)
   return {...account(value),results:Array.isArray(value?.results)?value.results:[]}
 }
-let offline=load(localKey),online=load(networkKey)
+let offline=load(localKey),online=centered?null:load(networkKey)
 export function heldSeconds(code){
-  if(!reservation||reservation.code!==code)return 0
+  if(!reservation||reservation.code!==code||centered&&reservation.key!==cloud.user?.id)return 0
   return Math.max(0,Math.ceil((reservation.until-performance.now())/1000))
 }
 export async function checkPresence(){
-  const key=read(playerKey)
+  const key=centered?cloud.user?.id:read(playerKey)
   if(!key||location.protocol==='file:')return false
   const id=++request
   const controller=new AbortController()
   const timer=setTimeout(()=>controller.abort(),4000)
   try{
-    const resp=await fetch('/presence',{headers:{'X-Breakline-Player':key},
+    const resp=await fetch('/presence',{headers:{[centered?'X-Breakline-Account':'X-Breakline-Player']:key},
       redirect:'error',cache:'no-store',mode:'same-origin',signal:controller.signal})
     const held=resp.ok?await resp.json():null
-    if(id!==request||key!==read(playerKey))return false
-    reservation=held?.remaining>0?{code:held.code,until:performance.now()+held.remaining}:null
+    if(id!==request||key!==(centered?cloud.user?.id:read(playerKey)))return false
+    reservation=held?.remaining>0?{key,code:held.code,until:performance.now()+held.remaining}:null
     return true
   }catch{return false}
   finally{clearTimeout(timer)}
 }
 export function lobbyWallet(network){
+  if(centered&&network)return cloud.wallet
   return network?online:offline
 }
 export function refreshWallets(){
   for(const [key,data] of pending)write(key,data)
   offline=load(localKey)
-  online=load(networkKey)
+  if(!centered)online=load(networkKey)
   // New accounts and low-balance assistance are provisional until settlement.
   relieve(offline)
-  relieve(online)
+  if(!centered)relieve(online)
 }
 export function soloBook(){
   return new RoundBook(account(offline))
@@ -113,9 +116,15 @@ export function settleFrame(network,gameId,state,me,journal){
   }
   if(changed){
     const saved={...wallet,results:[series,...base.results.filter(g=>g.id!==gameId)].slice(0,50)}
-    if(network)online=saved
-    else offline=saved
-    write(key,saved)
+    if(network&&centered){
+      // Project the new balance immediately. The server replaces this
+      // in-memory copy with its own committed statement after validation.
+      cloud.wallet={...base,...saved}
+    }else{
+      if(network)online=saved
+      else offline=saved
+      write(key,saved)
+    }
   }
   if(journal.current&&!journal.current.closed)wallet=applyReceipt(wallet,journal.current).wallet
   return {...journal,balance:wallet.balance,entries:wallet.entries,receipts}

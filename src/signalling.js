@@ -5,6 +5,7 @@ const token=()=>randomBytes(16).toString('hex')
 const valid=value=>typeof value==='string'&&/^[0-9a-f]{32}$/.test(value)
 const identity=key=>typeof key==='string'&&/^[a-f0-9]{64}$/.test(key)?
   createHash('sha256').update(key).digest('hex'):null
+const accountKey=account=>createHash('sha256').update('account:'+account.id).digest('hex')
 const send=(ws,msg)=>{if(ws.readyState===1)ws.send(JSON.stringify(msg))}
 
 // Only short-lived discovery, connection descriptions and membership.
@@ -14,13 +15,15 @@ export class SignalRooms{
   rooms=new Map()
   online=new Map()
   holds=new Map()
-  presence(key){
-    const id=identity(key),held=this.holds.get(id)
+  constructor(authority){this.authority=authority}
+  presence(key,account){
+    const id=account?accountKey(account):identity(key),held=this.holds.get(id)
     if(held&&held.until>Date.now()&&this.rooms.get(held.room.code)===held.room)
       return {code:held.room.code,remaining:held.until-Date.now()}
     return null
   }
-  connect(ws,address){
+  connect(ws,address,account){
+    ws.account=account
     ws.address=address
     ws.lastSeen=Date.now()
     ws.on('pong',()=>ws.lastSeen=Date.now())
@@ -45,8 +48,10 @@ export class SignalRooms{
           return
         }
         if(m.type==='lead'&&Number.isSafeInteger(m.term)&&m.term>room.term){
+          if(this.authority&&room.leader!==ws.id&&room.peers.has(room.leader))return
           room.term=m.term
           room.leader=ws.id
+          this.authority?.lead(room)
           return this.roster(room)
         }
         const other=room.peers.get(m.to)
@@ -71,12 +76,13 @@ export class SignalRooms{
     })
   }
   hello(ws,m){
-    const code=String(m.room??'').trim().toUpperCase(),key=identity(m.key)
+    if(this.authority&&(!ws.account||m.account!==ws.account.id))return ws.close(4001,'账号已切换，请重新登录')
+    const code=String(m.room??'').trim().toUpperCase(),key=this.authority?accountKey(ws.account):identity(m.key)
     if(m.type!=='hello'||!key||!/^[A-Z0-9]{4,8}$/.test(code)||!valid(m.instance))
       return ws.close(4001,'请检查玩家标识和房间码')
     const prior=this.online.get(key)
     if(prior&&prior.instance!==m.instance&&prior.readyState===1)
-      return ws.close(4001,'该浏览器已在对战，请勿重复加入')
+      return ws.close(4001,this.authority?'该账号已在另一处对战':'该浏览器已在对战，请勿重复加入')
     let room=this.rooms.get(code)
     if(m.returning&&!room&&!m.game)return ws.close(4003,'原房间已关闭')
     if(room&&m.game&&m.game!==room.game)return ws.close(4003,'原场对战已结束')
@@ -84,10 +90,16 @@ export class SignalRooms{
       if(this.rooms.size>=24)return ws.close(4001,'房间数量已达上限')
       room={code,game:valid(m.game)?m.game:token(),peers:new Map(),
         term:valid(m.game)&&Number.isSafeInteger(m.term)?m.term:1,leader:valid(m.game)&&valid(m.leader)?m.leader:null}
-      this.rooms.set(code,room)
     }
     const id=createHash('sha256').update(room.game+key).digest('hex').slice(0,32)
     if(!room.peers.has(id)&&room.peers.size>=10)return ws.close(4001,'房间已满')
+    let grant
+    if(this.authority){
+      try{grant=this.authority.register(ws,room,id,m)}
+      catch(e){return ws.close(4003,e.status?e.message:'账号服务暂时不可用')}
+      ws.nickname=grant.nickname
+    }
+    this.rooms.set(code,room)
     if(prior){
       this.remove(prior,true)
       prior.close(4003,'已恢复连接')
@@ -101,11 +113,12 @@ export class SignalRooms{
     this.online.set(key,ws)
     room.peers.set(id,ws)
     room.leader??=id
-    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term})
+    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term,...grant})
     this.roster(room)
   }
   roster(room){
     const msg={type:'peers',ids:[...room.peers.keys()],leader:room.leader,term:room.term}
+    if(this.authority)msg.names=Object.fromEntries([...room.peers].map(([id,p])=>[id,p.nickname]))
     for(const peer of room.peers.values())send(peer,msg)
   }
   remove(ws,explicit=false){
@@ -121,7 +134,10 @@ export class SignalRooms{
     }else{
       // This is only a hint for subsequent arrivals. Established peers
       // transfer authority over their live WebRTC links, even offline.
-      if(room.leader===ws.id)room.leader=room.peers.keys().next().value
+      if(room.leader===ws.id){
+        room.leader=room.peers.keys().next().value
+        if(this.rooms.get(room.code)===room)this.authority?.lead(room)
+      }
       this.roster(room)
     }
   }

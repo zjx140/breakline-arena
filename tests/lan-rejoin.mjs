@@ -12,7 +12,7 @@ const id=()=>randomBytes(16).toString('hex')
 test('room discovery does not accept gameplay, store wallets, or expose private IDs to peers', {timeout:25000},async t=>{
   await mkdir('.qa',{recursive:true})
   const dir=await mkdtemp(resolve('.qa/signalling-'))
-  const host=spawn(process.execPath,['server.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
+  const host=spawn(process.execPath,['tests/signal-host.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
     env:{...process.env,PORT:'0',BREAKLINE_WALLET_DIR:dir}})
   const stopped=once(host,'exit'),sockets=[]
   t.after(async()=>{for(const p of sockets)p.close();host.kill();await stopped})

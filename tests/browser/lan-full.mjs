@@ -13,7 +13,7 @@ import {STARTING_GOLD,quote} from '../../src/economy.js'
 await mkdir('.qa',{recursive:true})
 const walletDir=await mkdtemp(resolve('.qa/live-accounts-'))
 let port=0
-const server=spawn(process.execPath,['server.mjs'],{windowsHide:true,env:{...process.env,PORT:String(port),BREAKLINE_WALLET_DIR:walletDir}})
+const server=spawn(process.execPath,['tests/signal-host.mjs'],{windowsHide:true,env:{...process.env,PORT:String(port),BREAKLINE_WALLET_DIR:walletDir}})
 const stopped=once(server,'exit')
 const errors=[],clients=[]
 let browser

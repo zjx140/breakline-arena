@@ -15,6 +15,8 @@ import {chart} from './chart.js'
 import {budgetGear,quote,MIN_KIT,teamIncome} from './economy.js'
 import {gold,priceLabel,priceBar,walletPage,totalMoney,moneyReport} from './economy-ui.js'
 import {walletPending,refreshWallets,checkPresence,heldSeconds,lobbyWallet} from './wallet.js'
+import {centered,cloud,api,initAccount,refreshAccount,accountStatus,acceptServerBalance} from './account-client.js'
+import {showAccount,syncLabel} from './account-ui.js'
 import harborArt from '../assets/maps/harbor.webp'
 import canyonArt from '../assets/maps/canyon.webp'
 import glacierArt from '../assets/maps/glacier.webp'
@@ -47,6 +49,10 @@ export const colors=['#87ffff','#8bff45','#ffffff','#ff5b9a']
 let callbacks={}, draft, game, menuTab, gear,offer
 export function closeDialog(){
   offer=null
+  if(lobby.dialog==='account'){
+    $('body').replaceChildren()
+    callbacks={}
+  }
   if(lobby.dialog==='end'){
     resultCue()
     delete $('overlay').dataset.outcome
@@ -79,6 +85,12 @@ function startLabel(){
   clearTimeout(holdTimer)
   const seconds=lobby.mode&&heldSeconds(lobby.room)
   const button=$('start')
+  if(centered&&lobby.mode&&!cloud.user){
+    button.querySelector('strong').textContent='登录联机'
+    button.removeAttribute('data-returning')
+    $('entryCost').innerHTML='<small>联机账号</small><b>登录 / 注册</b>'
+    return
+  }
   button.querySelector('strong').textContent=seconds?'返回对局':'开始对战'
   button.toggleAttribute('data-returning',!!seconds)
   if(seconds){
@@ -100,20 +112,26 @@ export function syncLobby(){
   $('mapName').textContent=level.name
   $('chooseMap').style.setProperty('--zone',level.accent)
   $('modeDetail').textContent=(lobby.mode?'#'+lobby.room+'\n':tiers[s.difficulty]+' · ')+s.roundCount+' 局'
-  $('modeTitle').textContent=lobby.mode?'局域网对战':'人机对战'
+  $('modeTitle').textContent=lobby.mode?(centered?'P2P 联机':'局域网对战'):'人机对战'
   $('mode').firstElementChild.innerHTML=icon(lobby.mode?'lan':'bot')
   $('gearSummary').textContent=weapons[s.primary].name+'  /  '+weapons[s.secondary].name
   $('armorSummary').textContent=armorFor(s.armorTier).name
   const {balance,entries}=game.shopContext(false)
-  $('coins').textContent=gold(balance)
-  const ledger=lobby.mode?'局域网金币':'人机金币'
+  const guest=centered&&lobby.mode&&!cloud.user
+  $('coins').textContent=guest?'—':gold(balance)
+  const ledger=lobby.mode?(centered?'联机金币':'局域网金币'):'人机金币'
   $('wallet').querySelector('span').textContent=ledger
   $('wallet').title=ledger+' · 查看收支'
-  $('wallet').setAttribute('aria-label','金币账户，'+ledger+'，余额 '+balance)
+  $('wallet').setAttribute('aria-label',guest?'登录查看联机金币':'金币账户，'+ledger+'，余额 '+balance)
   $('wallet').classList.toggle('unsaved',walletPending(lobby.mode))
   $('wallet').classList.toggle('gift',entries.length===1&&entries[0].kind==='welcome')
   startLabel()
-  $('nickname').textContent=s.name
+  $('nickname').textContent=centered?cloud.user?.nickname??(cloud.loading?'连接中':'登录 / 注册'):s.name
+  if(centered){
+    $('profile').dataset.auth=cloud.user?'in':'out'
+    $('profile').title=cloud.user?'我的联机账号 · '+cloud.user.username:'登录或注册联机账号'
+    $('profile').setAttribute('aria-label',$('profile').title)
+  }
   $('sound').innerHTML=icon(s.muted||!s.volume?'mute':'volume')
   $('target').style.setProperty('--idle-color',colors[s.color]||colors[0])
 }
@@ -121,7 +139,7 @@ export async function checkRoomWallet(){
   if(!lobby.mode||$('lobby').hidden)return
   if(!await checkPresence()||!lobby.mode||$('lobby').hidden)return
   syncLobby()
-  if(lobby.dialog==='wallet')showWallet()
+  if(lobby.dialog==='wallet'&&!centered)showWallet()
 }
 function mapPicker(id,done,close){
   let selected=getMap(id)
@@ -207,11 +225,12 @@ function selectMode(){
   }
   function draw(){
     const lan=draft.mode
-    const info=location.protocol==='file:'?'请先双击「启动局域网.cmd」，所有玩家在浏览器打开同一个 LAN 地址，再输入相同房间码。':'P2P 直连。首位玩家选择地图和规则，掉线后自动切换判定玩家。保留原席位 '+REJOIN_SECONDS+' 秒。关闭页面后请用原浏览器和原地址进入同一房间。'
+    const info=location.protocol==='file:'?'联机请打开中心服务器提供的游戏网址，登录后输入相同房间码。':'P2P 直连。首位玩家选择地图和规则，掉线后自动切换判定玩家。保留原席位 '+REJOIN_SECONDS+' 秒。'
     modal('mode','对战模式',
-      group([icon('bot')+'人机对战',icon('lan')+'局域网'],lan,'m')+
+      group([icon('bot')+'人机对战',icon('lan')+(centered?'P2P 联机':'局域网')],lan,'m')+
       btn('maps',icon('pin')+'对战地图<strong>'+getMap(draft.mapId).name+'</strong>'+icon('right'),'plain mode-map')+
-      (lan?`<label for="room">房间码 · 4 至 8 位字母或数字</label><input id="room" maxlength="8" autocomplete="off" value="${esc(draft.room)}">`+tip(info):'')+
+      (lan?`<label for="room">房间码 · 4 至 8 位字母或数字</label><input id="room" maxlength="8" autocomplete="off" value="${esc(draft.room)}">`+
+        tip(centered?'登录后用相同房间码加入。玩家之间通过 WebRTC 直连，联机金币与战绩在每小局结束后同步至中心服务器。':info):'')+
       '<h3>AI 难度</h3>'+group(tiers,draft.difficulty,'d')+
       '<h3 class="count-label">战局数<small id="roundRule" aria-live="polite"></small></h3>'+
       '<div id="roundChoices" role="group" aria-label="战局数">'+counts+'</div>'+
@@ -250,6 +269,9 @@ function selectMode(){
     save();syncLobby();closeDialog();checkRoomWallet()
   }
   draw()
+}
+export function accountDialog(afterLogin){
+  showAccount({modal,close:closeDialog,guest:profile,wallet:()=>openWallet(true),career:()=>openCareer(true),afterLogin})
 }
 function profile(){
   modal('profile','修改昵称','<label for="name">对局昵称 · 最长 12 个字符</label><input id="name" maxlength="12" autocomplete="off" value="'+esc(s.name)+'">'+btn('save','保存','primary'),{
@@ -290,7 +312,7 @@ function help(returnTo=closeDialog){
   modal('help','操作指南',`<div class="keys">${keys.map(([k,v])=>'<div class="entry"><kbd>'+k+'</kbd>'+v+'</div>').join('')}</div>`+
     tip('每场开始时只收一次配装费。换局、复活和换回本场已购物品免费。阵亡时按 B 或点「换装 8 折」，只对新购物品打折。敌方每减少 1 点战力，我方每人各得 1 金币。点大厅金币余额可查看收支。')+
     tip('在「对战模式」选 1–'+MAX_ROUNDS+' 局。多局对战每局间隔 '+INTERMISSION+' 秒，打满后比较胜局数，胜局相同则平局。个人战绩按整场累计。')+
-    tip('P2P 直连对战由在线玩家判定，判定玩家掉线后自动接管。AI 暂代 '+REJOIN_SECONDS+' 秒，原玩家可返回原队伍。每局结算保存在本机，所有页面关闭后不能恢复未完成的战局。')+
+    tip('P2P 对战由在线玩家判定，掉线时自动接管，AI 暂代 '+REJOIN_SECONDS+' 秒。联机结算按账号保存在中心服务器，人机结算留在本机。所有玩家都离线后无法恢复未完成的战局。')+
     tip('室内图每层都有 2 个弹药站、2 枚烟雾弹和 2 枚闪光弹。室外图全场有 4 个弹药站、两种手雷各 3 枚。投掷物随机布置，双方共享，每种限带 1 枚。小地图下方显示全场可捡数量。未用的道具在阵亡或离开时落地。')+
     tip('手持烟雾弹或闪光弹时，左键远投、右键近抛、双键中投。按住并移动鼠标调整方向，圆点标出预计反弹位置，圆环标出预计爆点。松开任一键投出，切换装备可取消。触屏可按住「投掷」或「近抛」拖动瞄准，也可同时按住两键。')+
     tip('两种道具碰墙或落地都会反弹，触点会短暂亮起。撞击声跟随表面材质和碰撞力度变化。闪光弹投出约 1.05 秒后生效，烟雾弹约 1.43 秒后展开。')+
@@ -315,15 +337,51 @@ export function lowFunds(cost,balance,startCheap){
     btn('budget','使用经济配装开局 · '+gold(MIN_KIT),'primary')+btn('change','改选装备','plain'),
     {budget:startCheap,change:()=>armory(false)})
 }
-function openWallet(){
+let accountLedger=false,historyOnline=false
+async function openWallet(network=!!lobby.mode){
+  $('toast').hidden=true
+  if(centered&&network&&!cloud.user)return accountDialog(()=>openWallet(true))
+  accountLedger=!!(centered&&network)
   refreshWallets()
   syncLobby()
   showWallet()
-  checkRoomWallet()
+  if(accountLedger)await refreshAccount()
+  else checkRoomWallet()
 }
 function showWallet(){
   const ctx=game.shopContext(false)
+  if(accountLedger){
+    if(!cloud.user)return accountDialog()
+    const actions={armory:()=>armory(false),refresh:()=>refreshAccount(),more:async()=>{
+      await moreRecords('transactions','entries','before',showWallet)
+    }}
+    const controls='<div class="account-state">'+syncLabel()+btn('refresh','刷新','account-link')+'</div>'
+    const rejected=cloud.rejected?btn('resolve','核对未通过的结算','plain'):''
+    actions.resolve=()=>modal('reconcile','结算未通过',
+      tip(esc(cloud.error))+tip('选择按服务器余额继续，将停止重试这一笔被拒绝的本地结算。已入账的流水和余额不受影响。')+
+      btn('confirm','按服务器余额继续','primary')+btn('close','返回流水','plain'),{
+        close:showWallet,async confirm(){
+          try{await acceptServerBalance();showWallet()}catch(e){toast(e.message)}
+        }
+      })
+    const next=cloud.wallet.before?btn('more','查看更早的收支','plain'):''
+    const equip=lobby.mode?btn('armory','前往武器库','primary'):''
+    return modal('wallet','联机金币',controls+rejected+walletPage(cloud.wallet,true,false,true)+next+equip,actions)
+  }
   modal('wallet','金币账户',walletPage(ctx,lobby.mode,walletPending(lobby.mode))+btn('armory','前往武器库','primary'),{armory:()=>armory(false)})
+}
+async function moreRecords(endpoint,field,cursor,render){
+  const wallet=cloud.wallet,key=wallet[cursor],dialog=lobby.dialog
+  if(!key)return
+  const list=document.querySelector('.cash-log'),scroll=list?.scrollTop
+  try{
+    const page=await api(endpoint+'?before='+key)
+    if(cloud.wallet!==wallet||wallet[cursor]!==key||lobby.dialog!==dialog)return
+    wallet[field].push(...page[field])
+    wallet[cursor]=page[cursor]
+    render()
+    if(list)document.querySelector('.cash-log').scrollTop=scroll
+  }catch(e){toast(e.message)}
 }
 function currentGear(inMatch){
   const selected=(inMatch&&game.shopContext().selected)||validateGear(s)
@@ -500,9 +558,35 @@ export function armory(inMatch=false){
   }
   draw()
 }
+function openCareer(network=!!lobby.mode){
+  $('toast').hidden=true
+  historyOnline=centered&&network
+  if(historyOnline&&!cloud.user)return accountDialog(()=>openCareer(true))
+  career()
+  if(historyOnline)void refreshAccount()
+}
 function career(){
-  const logs=s.history
-  const records=[...lobbyWallet(true).results,...lobbyWallet(false).results]
+  if(historyOnline){
+    if(!cloud.user)return accountDialog()
+    const records=cloud.wallet.results
+    const {completed,won,kills,deaths}=cloud.wallet.career
+    const stats=[['完成对局',completed],['获胜',won],['击败',kills],['K / D',(kills/Math.max(1,deaths)).toFixed(2)]]
+    const actions={refresh:()=>refreshAccount(),more:()=>moreRecords('history','results','older',career)}
+    const list=records.map((g,i)=>{
+      const active=g.total??g.rounds.at(-1)
+      actions['report'+i]=()=>report(g)
+      const me=active.players[active.me]
+      return btn('report'+i,'<span>'+getMap(g.mapId).name+' · '+(g.total?results[g.total.result]:'已结算小局')+
+        '<small>'+esc(new Date(active.date).toLocaleString())+' · '+me.kills+' 击败 / '+me.deaths+' 阵亡</small></span>'+
+        '<b>'+g.rounds.length+'/'+g.roundCount+' 局　›</b>','plain')
+    }).join('')
+    return modal('career','联机战绩','<div class="account-state">'+syncLabel()+btn('refresh','刷新','account-link')+'</div>'+
+      '<div class="stats">'+stats.map(([key,n])=>'<div class="stat"><small>'+key+'</small><b>'+n+'</b></div>').join('')+'</div>'+
+      (list?'<div class="result-archive">'+list+'</div>':tip('完成一小局后，这里会显示本账号的联机结算。'))+
+      (cloud.wallet.older?btn('more','查看更早的战绩','plain'):''),actions,true)
+  }
+  const logs=centered?s.history.filter(g=>!g.mode?.endsWith('局域网')):s.history
+  const records=[...(centered?[]:lobbyWallet(true).results),...lobbyWallet(false).results]
     .filter(g=>g.rounds?.length).sort((a,b)=>b.rounds.at(-1).date-a.rounds.at(-1).date)
   const actions={}
   const archive=records.length?'<h3>本机结算记录</h3><div class="result-archive">'+records.map((g,i)=>{
@@ -566,12 +650,13 @@ export function finish(state,me){
   const totals=stats?{roundCount:state.roundCount,wins:own,losses:other,draws:stats.draws}:
     {roundCount:1,wins:Number(outcome==='win'),losses:Number(outcome==='loss'),draws:Number(outcome==='draw')}
   const money=totalMoney(game.shopContext())
-  s.history.unshift({result,score:own+' : '+other,...totals,money,mode:level.name+' · '+(lobby.mode?'局域网':tiers[s.difficulty]),damage:me.damage,kills:me.kills,deaths:me.deaths,bestStreak:me.bestStreak,bonusPoints:me.bonusPoints,date:new Date().toLocaleDateString()})
+  const connected=centered&&lobby.mode
+  if(!connected)s.history.unshift({result,score:own+' : '+other,...totals,money,mode:level.name+' · '+(lobby.mode?'局域网':tiers[s.difficulty]),damage:me.damage,kills:me.kills,deaths:me.deaths,bestStreak:me.bestStreak,bonusPoints:me.bonusPoints,date:new Date().toLocaleDateString()})
   s.history.length=Math.min(50,s.history.length)
   changedPreference=false
   save()
   modal('end','对战'+result,resultSummary(state,me,outcome,result,level.name,art[level.id],clock(stats?.elapsed??ROUND_SECONDS-state.time),stats)+
-    '<div class="result-details">'+moneyReport(money,walletPending(lobby.mode),lobby.mode)+roundRecord(state,me,stats,clock)+'<div class="boards">'+board(state,me,true)+'</div></div>'+
+    '<div class="result-details">'+moneyReport(money,!connected&&walletPending(lobby.mode),lobby.mode)+(connected?syncLabel():'')+roundRecord(state,me,stats,clock)+'<div class="boards">'+board(state,me,true)+'</div></div>'+
     '<div class="row result-actions">'+btn('home','返回大厅')+btn('again',(stats?'再来一场':'再来一局')+icon('right'),'primary')+'</div>',
     {home:game.leave,again(){game.leave();game.start(state)}},true,false)
   $('overlay').dataset.outcome=outcome
@@ -589,10 +674,21 @@ export function pauseMenu(){
 export function initMenu(actions){
   game=actions
   drawIcons();syncLobby();setupMusic();checkRoomWallet()
+  initAccount(()=>{
+    if(!$('lobby').hidden){
+      syncLobby()
+      if(lobby.dialog==='wallet'&&accountLedger)showWallet()
+      if(lobby.dialog==='career'&&historyOnline)career()
+    }
+    for(const status of document.querySelectorAll('[data-sync]')){
+      status.textContent=accountStatus()
+      status.toggleAttribute('data-wait',!!(cloud.pending||cloud.error))
+    }
+  })
   $('mode').onclick=selectMode
   $('chooseMap').onclick=()=>mapPicker(s.mapId,id=>{s.mapId=id;save();syncLobby();closeDialog()},closeDialog)
-  $('profile').onclick=profile
-  $('wallet').onclick=openWallet
+  $('profile').onclick=()=>centered?accountDialog():profile()
+  $('wallet').onclick=()=>openWallet()
   $('settings').onclick=()=>preferences()
   $('sound').onclick=()=>{if(!s.volume){s.volume=55;s.muted=false}else s.muted=!s.muted;save();syncLobby()}
   $('full').onclick=async()=>{
@@ -608,7 +704,7 @@ export function initMenu(actions){
     const page=e.target.dataset.page
     if(page==='armory')armory()
     if(page==='armor')selectArmor()
-    if(page==='career')career()
+    if(page==='career')openCareer()
     if(page==='home')selectMode()
   }
   $('overlay').onclick=e=>{

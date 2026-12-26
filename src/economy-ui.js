@@ -1,5 +1,6 @@
 import {prices,quote,chargeFor,itemName,STARTING_GOLD,MIN_KIT,RELIEF_TARGET,RESPAWN_PERCENT,COINS_PER_POINT} from './economy.js'
 import {weapons,kinds,modeName} from './gear.js'
+import {getMap} from './maps.js'
 
 export const gold=value=>Number(value).toLocaleString('zh-CN')
 const coin='<i class="coin" aria-hidden="true"></i>'
@@ -73,13 +74,21 @@ function priceList(){
     '<div tabindex="0"><table><thead><tr><th>装备</th><th>原价</th><th>复活 8 折</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
     '<p>光刃、脉冲弹与标准核心免费。枪支按游戏伤害、开火模式、射速和弹量等属性定价。</p></details>'
 }
-export function walletPage(wallet,lan,pending=false){
+export function walletPage(wallet,lan,pending=false,central=false){
   const rows=wallet.entries.filter(e=>Object.hasOwn(labels,e.kind)).map(e=>{
     const positive=e.amount>=0
-    return '<div class="cash-entry"><span>'+labels[e.kind]+(e.round?' · 第 '+Number(e.round)+' 局':'')+'</span>'+
+    const when=central&&e.created?'<time>'+new Date(e.created).toLocaleString('zh-CN')+'</time>':''
+    const label=labels[e.kind]+(e.round?' · 第 '+Number(e.round)+' 局':'')
+    const map=central&&e.mapId?getMap(e.mapId).name:''
+    const description=central&&e.items?.length?
+      e.items.map(item=>itemName(item.id)+'　−'+gold(item.cost)).join('<br>'):
+      central&&e.receipt?'开局 '+gold(e.receipt.opening)+'　支出 '+gold(e.receipt.spent)+'　救济 '+gold(e.receipt.aid):''
+    const heading=description?'<details class="ledger-lines"><summary>'+label+when+'</summary>'+
+      '<div>'+map+'<br>'+description+'</div></details>':'<span>'+label+when+'</span>'
+    return '<div class="cash-entry">'+heading+
       '<b class="'+(positive?'gain':'expense')+'">'+(positive?'+':'−')+gold(Math.abs(e.amount))+'</b><small>余额 '+gold(e.balance)+'</small></div>'
   }).join('')
-  return '<div class="wallet-head"><small>'+(lan?'P2P · 本机结算':'人机 · 本机存档')+'</small><strong>'+badge(wallet.balance)+'</strong>'+
+  return '<div class="wallet-head"><small>'+(central?'P2P · 联机账户':lan?'P2P · 本机结算':'人机 · 本机存档')+'</small><strong>'+badge(wallet.balance)+'</strong>'+
     '<span>首玩赠送 '+gold(STARTING_GOLD)+' 金币</span></div>'+
     (pending?saveWarning(lan):'')+lastReceipt(wallet)+
     '<div class="wallet-rules"><p><b>每局收入</b>敌方每减少 1 点战力，队内每人各得 '+COINS_PER_POINT+' 金币。中途加入也享受本局全额收入。</p>'+
@@ -87,7 +96,7 @@ export function walletPage(wallet,lan,pending=false){
     '<p><b>复活优惠</b>阵亡等待时确认换装，新物品享 '+RESPAWN_PERCENT/10+' 折，实际复活时扣款。</p>'+
     '<p><b>低余额救济</b>局后不足 '+gold(MIN_KIT)+' 时补到 '+gold(RELIEF_TARGET)+'。本场已购装备继续保留。</p></div>'+
     priceList()+'<h3>最近收支</h3><div class="cash-log">'+rows+'</div>'+
-    '<p class="wallet-foot">人机与局域网分开记账。'+(lan?'每局结算后更新本机余额。请使用相同的浏览器和游戏地址。':'清除浏览器存储会清除本机金币。')+'</p>'
+    '<p class="wallet-foot">人机与联机分开记账。'+(central?'每小局结束后由中心服务器入账。同一账号可在其他设备查看。':lan?'每局结算后更新本机余额。请使用相同的浏览器和游戏地址。':'清除浏览器存储会清除本机金币。')+'</p>'
 }
 
 export function roundMoney(book,state){

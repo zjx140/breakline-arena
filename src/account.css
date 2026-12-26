@@ -1,0 +1,48 @@
+/* Account views share the lobby's palette and dialog navigation. */
+#profile[data-auth="out"] .avatar:after{background:var(--orange)}
+#profile[data-auth="out"] #nickname{display:inline;color:#ffe4bd;max-width:7em;font-size:14px}
+#profile[data-auth="in"] .avatar:after{box-shadow:0 0 9px #5adfc9}
+.panel:has(#account-form){width:min(462px,100%);padding:clamp(17px,3.1dvh,32px);border-top:3px solid var(--orange)}
+.panel:has(#account-form) .top{margin-bottom:15px;padding-bottom:13px}
+#account-form{display:block}
+#account-form label{margin:14px 0 5px;font-size:14px}
+#account-form input{background:#061728bf;border-color:#aecfff42;color:white;min-height:44px;border-radius:4px}
+#account-form input:focus{outline:2px solid var(--ice);outline-offset:1px}
+#account-form input::placeholder{color:#849ab4}
+#account-form button:disabled{opacity:.55;cursor:wait}
+#account-form .primary{margin-top:18px;min-height:46px;border-radius:4px}
+.account-tabs{display:flex;border-bottom:1px solid var(--line);gap:8px}
+.account-tabs button{width:50%;color:var(--muted);font-size:16px;min-height:40px;border-bottom:3px solid transparent}
+.account-tabs button.chosen{color:var(--ice);border-color:var(--ice);background:linear-gradient(transparent,#48dfff14)}
+.account-intro{margin-top:14px}
+.account-intro b,.account-card b{color:var(--gold)}
+.account-hint{font-size:12px;margin-top:5px;color:#a8bfd6}
+#account-error{margin:13px 0 0;background:#ff846918;color:#ffb8a4;padding:8px 10px;border-left:3px solid #fb805a}
+.account-footer,.account-state,.account-card{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.account-footer{margin-top:12px;color:var(--muted);font-size:12px;flex-wrap:wrap}
+#account-form .link,.account-link{color:var(--ice);font-size:13px;padding:6px 0;min-height:32px}
+#account-form .link:hover,.account-link:hover{text-decoration:underline}
+.account-card{background:linear-gradient(120deg,#112339,#1a4058);border:1px solid #86d2ff38;border-radius:5px;padding:14px 16px}
+.account-card>div{min-width:0}
+.account-card>div+div{flex-shrink:0;text-align:right}
+.account-card small,.account-card strong{display:block;overflow-wrap:anywhere}
+.account-card small{font-size:12px;color:var(--muted)}
+.account-card strong,.account-card b{font-size:19px;line-height:1.6}
+.account-card b{display:inline-flex;align-items:center;gap:6px}
+.account-state{margin:6px 0}
+.account-state button{flex-shrink:0}
+.account-sync{display:block;color:#7be8d6;font-size:13px;text-align:left}
+.account-sync[data-wait]{color:#ffd083}
+#moneyReport+.account-sync{margin:5px 0 9px}
+.cash-entry time{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.ledger-lines summary{cursor:pointer;color:#d4edff}
+.ledger-lines summary:hover{color:var(--ice)}
+.ledger-lines div{padding:6px 0;color:#a9d4df;font-size:12px;line-height:1.6}
+.cash-entry:has(.ledger-lines[open]){align-items:start}
+.history-pager{display:flex;gap:20px;align-items:center;justify-content:center;margin-top:8px}
+@media(max-width:650px){
+ #profile[data-auth="out"] .avatar{display:none}
+ #profile[data-auth="out"] #nickname{font-size:12px;max-width:4em}
+ .account-card{padding:10px}
+ .account-card strong,.account-card b{font-size:16px}
+}

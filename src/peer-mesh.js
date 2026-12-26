@@ -28,7 +28,9 @@ export class PeerMesh{
     ws.onopen=()=>{
       if(this.ws!==ws)return
       const {room,playerKey,returning}=this.config
-      this.signal({type:'hello',room,key:playerKey,instance:this.instance,game:this.game,returning,...this.events.role()})
+      const {account,primary,secondary,armorTier,mods,mapId,roundCount,difficulty,bonusRule}=this.config
+      const identity=account?{account,kit:{primary,secondary,armorTier,mods},rules:{mapId,roundCount,difficulty,bonusRule}}:{key:playerKey}
+      this.signal({type:'hello',room,...identity,instance:this.instance,game:this.game,returning,...this.events.role()})
     }
     ws.onmessage=e=>{
       if(this.ws!==ws)return
@@ -39,6 +41,7 @@ export class PeerMesh{
         this.game=m.game
         this.events.welcome(m)
       }else if(m.type==='peers'){
+        if(m.names)this.names=m.names
         this.roster=new Set(m.ids)
         for(const id of m.ids)if(this.id<id&&!this.links.has(id))this.dial(id)
         this.events.peers(m)

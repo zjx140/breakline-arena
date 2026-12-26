@@ -59,6 +59,8 @@ export class RoomLink{
   }
   welcome(m){
     this.id=m.id
+    if(m.approvalKey)this.approvalKey=m.approvalKey
+    if(m.nickname)this.config.name=m.nickname
     if(this.latest||this.room){
       if(this.room)this.mesh.declare(this.term)
       // The directory may point to a provisional successor while a fast
@@ -104,6 +106,7 @@ export class RoomLink{
   }
   admit(id,config){
     if(this.room.cursors.has(id))return
+    if(this.config.account&&this.mesh.names?.[id])config={...config,name:this.mesh.names[id]}
     const result=this.room.join(id,config,now())
     if(result.error||result.funds){
       const reply={type:'rejected',...result}
@@ -206,6 +209,14 @@ export class RoomLink{
       this.played=true
     }
     const journal=h.books.find(([key])=>key===this.id)?.[1]
+    if(this.events.settle&&h.reports.length>(this.reported??0)){
+      for(const report of h.reports.slice(this.reported??0)){
+        if(report.payees?.some(p=>p.route===this.id))
+          this.events.settle({game:this.mesh.game,mapId:world.mapId,difficulty:world.difficulty,
+            roundCount:world.roundCount,bonusRule:world.bonusRule,report})
+      }
+      this.reported=h.reports.length
+    }
     this.events.receive({...world,gameId:this.mesh.game,reports:h.reports,journal,
       referee:h.members.find(m=>m[0]===this.leader)?.[1]})
     if(world.finished&&!this.closed)this.stop()

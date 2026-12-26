@@ -14,7 +14,7 @@ await mkdir('.qa',{recursive:true})
 const storage=await mkdtemp(resolve('.qa/p2p-empty-'))
 let server,port=0,closed,browser
 async function boot(){
-  server=spawn(process.execPath,['server.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
+  server=spawn(process.execPath,['tests/signal-host.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
     env:{...process.env,PORT:String(port),BREAKLINE_WALLET_DIR:storage}})
   closed=once(server,'exit')
   const [text]=await Promise.race([once(server.stdout,'data',{signal:AbortSignal.timeout(15000)}),closed.then(()=>assert.fail('Signalling did not start'))])
