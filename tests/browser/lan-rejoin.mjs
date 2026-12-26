@@ -29,28 +29,30 @@ await runPeers(3,async({pages,all,active,join,summary,connected,state,wait,pause
   // Simulate loss of the referee's own network without closing its
   // page. On return it must follow the new referee, not overwrite it.
   const transfer=Date.now()
+  const successor=(await state(a)).standbys[0]
   await a.context().setOffline(true)
   await a.waitForSelector('#rejoinSeconds:visible')
   assert.equal((await state(a)).owns,false)
-  await wait(c,()=>window.peerStatus().referee===5&&window.peerStatus().playing)
+  await wait(c,id=>window.peerStatus().referee===id&&window.peerStatus().playing,successor)
   const moved=await state(c)
   assert.equal(moved.game,game)
   await a.context().setOffline(false)
   await connected()
   const after=await summary('isolated referee returned')
-  assert.ok(after.every(s=>s.game===game&&s.referee===5&&s.term===2&&s.tick>=moved.tick))
+  assert.ok(after.every(s=>s.game===game&&s.referee===successor&&s.term===2&&s.tick>=moved.tick))
   assert.ok(after.every(s=>s.wallet===13000&&s.records===null))
   console.log('Offline and recovery in',Date.now()-transfer,'ms without duplicate authority.')
-  const oldLife=restored.players[5][1]
-  await replacement.keyboard.press('p')
-  await replacement.click('[data-action=home]')
-  await wait(a,n=>{
+  const departing=successor===5?replacement:c
+  const oldLife=restored.players[successor][1]
+  await departing.keyboard.press('p')
+  await departing.click('[data-action=home]')
+  await wait(a,({n,id})=>{
     const s=window.peerStatus()
-    return s.playing&&s.term===3&&s.players?.[5][1]!==n
-  },oldLife)
-  assert.ok(!(await state(a)).players[5][5])
-  assert.equal((await state(replacement)).records,null)
-  await replacement.close()
+    return s.playing&&s.term===3&&s.players?.[id][1]!==n
+  },{n:oldLife,id:successor})
+  assert.ok(!(await state(a)).players[successor][5])
+  assert.equal((await state(departing)).records,null)
+  await departing.close()
   // Without a browser remaining, a new game cannot resurrect the old one.
   const oldProfile=a.context()
   await Promise.all(active().map(p=>p.close()))
@@ -69,12 +71,13 @@ await runPeers(3,async({pages,all,active,join,summary,connected,state,wait,pause
 // open channel alone must never be mistaken for an active referee.
 await runPeers(3,async({pages,summary,connected,all,state,wait,pause})=>{
   const initial=await summary('brief outage')
-  for(const [index,id] of [[0,5],[1,0]]){
-    const p=pages[index],prior=await state(p)
+  for(let i=0;i<2;i++){
+    const p=pages[(await all(state)).findIndex(s=>s.owns)],prior=await state(p)
     assert.ok(prior.owns)
     await p.mouse.down()
     await pause(170)
     const start=Date.now()
+    const id=(await state(p)).standbys[0]
     await p.context().setOffline(true)
     await wait(p,()=>window.peerStatus().waiting)
     await pause(30)

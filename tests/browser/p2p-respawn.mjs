@@ -58,7 +58,7 @@ for(const id of ['harbor','mall']){
   await runPeers(4,async({pages,all,wait,summary,errors})=>{
     const [owner,victim,shooter]=pages
     let host=owner
-    const game=(await summary('start'))[0].game
+    const initial=await summary('start'),game=initial[0].game
     const areas=respawnAreas(getMap(id)).flat()
     const results=[]
     await all(p=>p.evaluate(()=>window.watchLife()))
@@ -70,10 +70,13 @@ for(const id of ['harbor','mall']){
       await all(p=>wait(p,()=>!!window.deathStep()))
       const killed=await victim.evaluate(()=>window.deathStep())
       if(j===1){
+        const successor=await owner.evaluate(()=>window.peerStatus().standbys[0])
         await owner.evaluate(()=>window.addEventListener('pagehide',e=>e.stopImmediatePropagation(),{capture:true}))
         await owner.close()
         await all(p=>wait(p,()=>window.peerStatus().term===2&&window.peerStatus().playing))
-        host=victim
+        host=pages[initial.findIndex(peer=>peer.id===successor)]
+        assert.ok(host,'the elected player must belong to this room')
+        assert.ok(await host.evaluate(()=>window.peerStatus().owns))
       }
       const life=prepared.life+1
       await all(p=>wait(p,n=>!!window.revived.screen[n],life))

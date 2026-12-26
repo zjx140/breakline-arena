@@ -35,7 +35,9 @@ export function grants(store){
           store.run('INSERT INTO matches VALUES (?,?,?,?,?)',room.game,digest(room.code),id,Date.now(),digest(json(rules(hello.rules))))
         }
         if(prior){
-          if(hello.game&&!room.peers.size&&room.leader===id&&room.term>1)
+          // After an offline takeover, a spectator of the election can
+          // reconnect to the directory before the actual new referee.
+          if(hello.game&&room.leader===id&&hello.leader===id&&room.term>1)
             store.run('UPDATE matches SET leader=? WHERE id=?',id,room.game)
           return {nickname:prior.nickname,approvalKey:prior.approval_key}
         }

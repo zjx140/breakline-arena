@@ -5,8 +5,9 @@ import {readFile,mkdir,mkdtemp,readdir} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
 import {resolve} from 'node:path'
 import {once} from 'node:events'
+import {randomBytes} from 'node:crypto'
 
-export async function runPeers(count,exercise,{probe,viewport,beforeJoin}={}){
+export async function runPeers(count,exercise,{probe,viewport,beforeJoin,accounts=false}={}){
 const full=count>=8
 const code='P2P6',errors=[],pages=[],record=[]
 const identities=Array.from({length:count},(_,i)=>i%2?5+(i-1)/2:i/2)
@@ -14,8 +15,9 @@ await mkdir('.qa',{recursive:true})
 const storage=await mkdtemp(resolve('.qa/p2p-empty-'))
 let server,port=0,closed,browser
 async function boot(){
-  server=spawn(process.execPath,['tests/signal-host.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
-    env:{...process.env,PORT:String(port),BREAKLINE_WALLET_DIR:storage}})
+  server=spawn(process.execPath,[accounts?'server.mjs':'tests/signal-host.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
+    env:{...process.env,PORT:String(port),BREAKLINE_WALLET_DIR:storage,BREAKLINE_DATA_DIR:storage,
+      BREAKLINE_ORIGIN:'',BREAKLINE_TLS_CERT:'',BREAKLINE_TLS_KEY:'',BREAKLINE_HOST:'127.0.0.1'}})
   closed=once(server,'exit')
   const [text]=await Promise.race([once(server.stdout,'data',{signal:AbortSignal.timeout(15000)}),closed.then(()=>assert.fail('Signalling did not start'))])
   const n=+text.toString().match(/127\.0\.0\.1:(\d+)/)[1]
@@ -63,7 +65,7 @@ function hooks(){
   }
   window.peerStatus=()=>({
     playing,waiting,paused,id:myId,tick:state?.tick,game:gameId,
-    referee:state?.referee,owns:!!roomLink?.room,peers:roomLink?.mesh.links.size,
+    referee:state?.referee,standbys:state?.standbys,owns:!!roomLink?.room,peers:roomLink?.mesh.links.size,
     connected:roomLink?[...roomLink.mesh.links.values()].filter(l=>l.open).length:0,
     round:state?.round,stage:state?.intermission,score:state?.score,term:roomLink?.term,
     players:state?.players.map(p=>[p.id,p.seat,p.name,p.team,p.bot,p.takeover,p.hp,p.armor,p.ammo[0]]),
@@ -110,7 +112,7 @@ async function join(i,context,expected={}){
     for(const type of ['framesent','framereceived'])ws.on(type,({payload})=>{
       const msg=JSON.parse(payload)
       signals.add(msg.type)
-      if(!['hello','welcome','peers','offer','answer','ice','dial','lead','exit','done'].includes(msg.type)||
+      if(!['hello','welcome','peers','offer','answer','ice','dial','lead','standbys','alive','away','exit','done'].includes(msg.type)||
         /"(players|score|wallet|projectiles|damage|streak|input|balance|charges|events|journal|receipts|handover|price|yaw)":/.test(payload))
         errors.push('Non-signalling packet '+msg.type)
     })
@@ -127,8 +129,20 @@ async function join(i,context,expected={}){
       return write.call(this,key,value)
     }
   },{i,code})
-  await p.goto('http://127.0.0.1:'+port)
-  await p.setContent(pageText)
+  const origin='http://127.0.0.1:'+port
+  if(accounts&&!expected.returning){
+    const name='Peer'+i
+    const registered=await context.request.post(origin+'/api/register',{headers:{Origin:origin},
+      data:{username:name,nickname:name,password:randomBytes(20).toString('hex')}})
+    assert.equal(registered.status(),200)
+  }
+  const response=await p.goto(origin)
+  if(accounts){
+    const served=await response.text()
+    assert.ok(served.includes('name="breakline-center"'))
+    await p.setContent(served.slice(0,served.indexOf('<script>'))+pageText.slice(pageText.indexOf('<script>')))
+    await wait(p,()=>document.querySelector('#profile').dataset.auth==='in')
+  }else await p.setContent(pageText)
   if(beforeJoin)await beforeJoin(p,i)
   await p.click('#start')
   await p.waitForSelector('#game:visible').catch(async e=>{
@@ -169,7 +183,7 @@ try{
   for(let i=0;i<count;i++)await join(i)
   await connected()
   await exercise({pages,all,active,connected,summary,state,join,signals,errors,wait,boot,stop,record,forbidden,pause,storage,origin:()=>('http://127.0.0.1:'+port),browser})
-  assert.deepEqual(await readdir(storage),[])
+  if(!accounts)assert.deepEqual(await readdir(storage),[])
   assert.deepEqual(errors,[])
 }finally{
   await browser?.close()

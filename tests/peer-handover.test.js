@@ -78,6 +78,57 @@ for(const ordered of [['middle','fast'],['fast','middle']]){
     assert.deepEqual(sent.successor.events.filter(e=>e.tick<=last.tick),middle.events)
   })
 }
+test('a lone peer cannot advance the simulation with a stale roster or without quorum',()=>{
+  for(const listed of [true,false]){
+    const {successor,deliver,last}=fight()
+    const mesh=successor.mesh
+    const members=['successor','middle','fast']
+    mesh.ws={readyState:listed?1:3}
+    mesh.roster=new Set(members)
+    successor.directory={leader:'middle',term:1}
+    mesh.has=()=>false
+    successor.check()
+    if(listed)assert.ok(!successor.election,'do not compete with the directory nominee')
+    successor.directory.leader='successor'
+    successor.check()
+    assert.ok(successor.election)
+    successor.election.started-=12000
+    successor.check()
+    assert.equal(successor.term,1)
+    assert.ok(!successor.room)
+    mesh.has=id=>id==='fast'
+    successor.election.sent=0
+    successor.check()
+    deliver('fast','successor')
+    deliver('successor','fast')
+    successor.check()
+    assert.equal(successor.term,2)
+    assert.equal(successor.room.sim.tickNumber,last.tick)
+    assert.deepEqual(successor.room.sim.score,last.score)
+  }
+})
+test('two reserves that cannot see each other cannot both count the same witness',()=>{
+  const {endpoints,inbox,deliver}=fight()
+  const first=endpoints.successor,second=endpoints.middle
+  for(const p of Object.values(endpoints))p.latest.handover.plan={version:1,ids:['successor','middle']}
+  for(const peer of [first,second]){
+    peer.mesh.links.delete(peer===first?'middle':'successor')
+    peer.mesh.has=id=>peer.mesh.links.has(id)
+    peer.advertised=-Infinity
+    peer.check()
+  }
+  // The common witness has both links. The second's request arrives
+  // first, but only the higher-ranked reachable candidate can count it.
+  for(const from of ['middle','successor']){
+    assert.equal(deliver('fast',from).msg.type,'succession')
+    assert.equal(deliver('fast',from).msg.type,'recover')
+  }
+  assert.deepEqual(inbox.filter(p=>p.msg.type==='backup').map(p=>p.to),['successor'])
+  deliver('successor','fast')
+  assert.equal(first.term,2)
+  assert.equal(second.term,1)
+  assert.ok(!second.room)
+})
 test('foreign or malformed backups cannot replace a live authority or satisfy a recovery request',()=>{
   const {successor,deliver,inbox,last,oldest}=fight()
   successor.check()
@@ -142,6 +193,36 @@ test('a second silent peer does not stall the transfer or discard a valid newer 
   deliver('successor','middle')
   assert.equal(successor.term,2)
   assert.equal(successor.room.sim.tickNumber,last.tick)
+})
+
+test('loss of the referee and the first reserve promotes the second, even behind an earlier joiner',()=>{
+  const {endpoints,inbox,last}=fight()
+  const witness=endpoints.successor,chosen=endpoints.middle
+  const plan={ids:['fast','middle'],version:1}
+  // The earlier joiner has a newer snapshot, but the nominated second
+  // reserve must own the recovered Match, including both AI seats.
+  const newer=structuredClone(last)
+  newer.handover.plan=plan
+  witness.frame(newer)
+  witness.lastFrame=performance.now()-650
+  witness.lost('former')
+  chosen.latest.handover.plan=plan
+  for(const client of [chosen,witness]){
+    client.mesh.links.delete('fast')
+    client.mesh.has=id=>client.mesh.links.has(id)
+    client.lost('fast')
+    client.check()
+  }
+  assert.ok(!witness.election&&chosen.election)
+  const request=inbox.find(e=>e.msg.type==='recover'&&e.to==='successor')
+  witness.message('middle',request.msg)
+  chosen.message('successor',inbox.find(e=>e.msg.type==='backup'&&e.to==='middle').msg)
+  assert.equal(chosen.room.sim.tickNumber,last.tick)
+  assert.equal(chosen.term,2)
+  assert.deepEqual(chosen.room.sim.score,last.score)
+  for(const id of [0,1])assert.equal(chosen.room.sim.players[id].takeover,60)
+  chosen.claim('fast',1)
+  assert.equal(chosen.leader,'middle')
 })
 
 test('relayed results wait for a lost referee and must match the last round and its income',()=>{

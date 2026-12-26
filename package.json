@@ -1,6 +1,6 @@
 {
   "name": "breakline-arena",
-  "version": "2.0.0-accounts.1",
+  "version": "2.0.0-accounts.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,8 @@
     "backup": "node --env-file-if-exists=server.env scripts/backup-accounts.mjs",
     "test:accounts": "node --test tests/accounts.test.js tests/accounts-http.test.js && node tests/browser/accounts.mjs",
     "test:accounts-full": "node tests/browser/accounts.mjs --full",
+    "test:backups": "node --test tests/referee.test.js tests/peer-handover.test.js && node tests/browser/p2p-backups.mjs",
+    "test:backups-live": "node tests/browser/p2p-backups-live.mjs",
     "test:maps": "node --test tests/maps.test.js tests/navigation.test.js tests/supply-layout.test.js tests/ascents.test.js tests/indoor.test.js tests/lifts.test.js && node tests/browser/maps.mjs && node tests/browser/harbor.mjs",
     "test:lifts": "node --test tests/indoor.test.js tests/lifts.test.js && node tests/browser/indoor-touch.mjs && node tests/browser/p2p-lifts.mjs && node tests/browser/p2p-atria.mjs",
     "test:maps-p2p": "node tests/browser/p2p-maps.mjs",

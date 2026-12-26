@@ -26,7 +26,7 @@ async function stop(){
 // gear authorization and settlement requests use the production code.
 function probe(){
   window.details=()=>({id:myId,life:me?.life,round:state?.round,waiting,playing,intermission:state?.intermission,
-    host:!!roomLink?.room,connected:roomLink?.mesh.links.size,armor:me?.armorTier,hp:me?.hp,
+    host:!!roomLink?.room,standbys:state?.standbys,connected:roomLink?.mesh.links.size,armor:me?.armorTier,hp:me?.hp,
     humans:state?.players.filter(p=>!p.bot).length,
     gold:roomBook?.balance,online:cloud.wallet.balance,pending:cloud.pending,err:cloud.error,gameId,
     names:state?.players.map(p=>p.name),toast:$('toast').textContent,dialog:lobby.dialog})
@@ -237,11 +237,12 @@ try{
   await ally.click('#start')
   await ally.waitForSelector('#game:visible')
   await wait(owner,()=>window.details().connected===2&&window.details().names[1]==='小满')
-  const game=(await details(owner)).gameId
+  const {gameId:game,standbys}=await details(owner)
+  const successor=standbys[0]===5?challenger:ally
   await owner.evaluate(()=>window.addEventListener('pagehide',e=>e.stopImmediatePropagation(),{capture:true}))
   await owner.close()
-  await wait(challenger,()=>window.details().host&&window.details().playing)
-  await challenger.evaluate(()=>window.endTestRound([1800,500]))
+  await wait(successor,()=>window.details().host&&window.details().playing)
+  await successor.evaluate(()=>window.endTestRound([1800,500]))
   for(const p of [ally,challenger]){
     await p.waitForSelector('#overlay[data-outcome]')
     await wait(p,()=>!window.details().pending)

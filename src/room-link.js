@@ -2,6 +2,7 @@ import {REJOIN_SECONDS,STEP} from './rules.js'
 import {MatchClock} from './match.js'
 import {PeerRoom} from './peer-room.js'
 import {PeerMesh} from './peer-mesh.js'
+import {BackupPlan,PeerHealth,priorities,validPlan} from './referee.js'
 
 const now=()=>performance.now()
 const rank=(handover,key)=>handover?.members.findIndex(m=>m[0]===key&&m[2]===0)??-1
@@ -12,8 +13,11 @@ const recentTicks=Math.ceil(.4/STEP)
 // a late join or loss of the discovery server does not fork a live match.
 export class RoomLink{
   departed=new Set()
+  returning=new Set()
   recent=[]
   term=1
+  health=new PeerHealth()
+  backups=new BackupPlan()
   constructor(config,events){
     this.config=config
     this.events=events
@@ -42,12 +46,18 @@ export class RoomLink{
       // simulation while the connected peers elect its successor.
       for(const key of this.mesh.links.keys())this.mesh.send(key,{type:'dropped'})
       this.interrupt()
+      this.rejoining=true
+      this.election=this.hint=this.vacant=null
+      this.returning.clear()
       clearInterval(this.running)
       this.room?.dispose()
       this.room=null
       this.mesh.suspend()
+      this.health=new PeerHealth()
+      this.backups=new BackupPlan()
     }
     this.online=()=>{
+      if(!this.mesh.suspended)return
       this.wokeAt=now()
       this.mesh.resume()
     }
@@ -62,7 +72,10 @@ export class RoomLink{
     if(m.approvalKey)this.approvalKey=m.approvalKey
     if(m.nickname)this.config.name=m.nickname
     if(this.latest||this.room){
-      if(this.room)this.mesh.declare(this.term)
+      if(this.room){
+        this.mesh.declare(this.term)
+        if(this.backups.plan)this.publish(this.backups.plan)
+      }
       // The directory may point to a provisional successor while a fast
       // reconnect is in progress. Only a new term confirms a transfer.
       else if(!this.active&&m.term>this.term){
@@ -83,6 +96,16 @@ export class RoomLink{
     }
   }
   peers(m){
+    this.directory={term:m.term,leader:m.leader}
+    if(this.room&&m.term<this.term&&m.leader===this.id){
+      // The directory may have seen our claim just before the old socket
+      // disappeared. Confirm the promotion again on its roster update.
+      this.mesh.declare(this.term)
+      if(this.backups.plan)this.publish(this.backups.plan)
+    }
+    if(!this.room&&m.term===this.term&&m.plan?.owner===this.leader)this.learn(m.plan)
+    if(!this.room&&this.latest&&m.term>this.term&&m.leader!==this.id&&
+      this.mesh.has(m.leader))this.claim(m.leader,m.term)
     if(this.room||this.latest)return
     if(m.leader!==this.leader&&m.term>=this.term){
       this.term=m.term
@@ -90,12 +113,42 @@ export class RoomLink{
       if(this.mesh.has(this.leader))this.open(this.leader)
     }
   }
+  publish(plan){
+    this.mesh.signal({type:'standbys',term:this.term,version:plan.version,ids:plan.ids})
+  }
+  standbys(members,frame,time){
+    const ids=members.filter(([id,,held])=>id!==this.id&&!held&&!this.returning.has(id)&&this.mesh.has(id)).map(m=>m[0])
+    const prior=this.backups.plan
+    const plan=this.backups.choose(time,frame,ids)
+    if(plan!==prior)this.publish(plan)
+    return plan
+  }
+  learn(plan){
+    if(!validPlan(plan)||plan.ids.includes(this.leader))return
+    if(plan.version>(this.hint?.version??0))this.hint={version:plan.version,ids:plan.ids}
+  }
+  priority(h){
+    const plan=this.hint?.version>(h.plan?.version??0)?this.hint:h.plan
+    return priorities(h.members,plan)
+  }
+  survey(time){
+    const ids=this.latest.handover.members.filter(([id,,held])=>!held&&id!==this.id).map(m=>m[0])
+    const report=this.health.measure(time,this.mesh,ids,navigator.hardwareConcurrency,!document.hidden)
+    if(report&&!this.room){
+      // Keep both reserves warm as well. A second failure right after a
+      // transfer should not force the room back to arrival order.
+      const sample={type:'health',term:this.term,...report}
+      this.mesh.send(this.leader,sample)
+      for(const id of this.latest.handover.plan?.ids??[])if(id!==this.id)this.mesh.send(id,sample)
+    }
+  }
   open(id){
     this.departed.delete(id)
+    if(this.latest?.handover.members.some(([key,,held])=>key===id&&held))this.backups.interrupted(id,now())
     if(this.room)this.mesh.send(id,{type:'leader',term:this.term})
     else{
       // A reopened channel does not mean its owner is still simulating.
-      this.mesh.send(id,{type:'follower',term:this.term,cached:!!this.latest})
+      this.mesh.send(id,{type:'follower',term:this.term,cached:!!this.latest,rejoining:!!this.rejoining})
       if(id===this.leader)this.requestSeat()
     }
   }
@@ -120,7 +173,27 @@ export class RoomLink{
   }
   message(id,m){
     if(this.closed)return
+    if(m.type==='probe'){
+      if(Number.isSafeInteger(m.seq))this.mesh.send(id,{type:'echo',seq:m.seq})
+      return
+    }
+    if(m.type==='echo')return this.health.pong(id,m.seq,now())
+    if(m.type==='health'){
+      const h=this.latest?.handover
+      const standby=h?.plan?.ids.includes(this.id)&&rank(h,id)>=0
+      if(this.term===m.term&&(this.room?.cursors.has(id)||standby))this.backups.update(id,m,now())
+      return
+    }
+    if(m.type==='succession'){
+      if(!this.room&&this.deadline&&this.latest&&m.leader===this.leader&&m.term===this.term&&
+          rank(this.latest.handover,id)>=0&&Number.isSafeInteger(m.frame)&&
+          validPlan(m.plan,m.frame,this.latest.handover.members))this.learn(m.plan)
+      return
+    }
     if(m.type==='dropped'){
+      // A peer explicitly stopping its simulation is stronger evidence
+      // than a directory roster which may still contain its socket.
+      if(id===this.leader)this.vacant={id,cached:true}
       const link=this.mesh.links.get(id)
       if(link)this.mesh.remove(id,link.key)
       return
@@ -132,7 +205,15 @@ export class RoomLink{
       return
     }
     if(m.type==='leader')return this.claim(id,m.term)
+    if(m.type==='resumed'){
+      if(m.term>=this.term)this.returning.delete(id)
+      return
+    }
     if(m.type==='follower'){
+      if(m.rejoining){
+        this.returning.add(id)
+        this.backups.interrupted(id,now())
+      }
       if(!this.room&&this.latest&&id===this.leader&&m.term===this.term){
         this.vacant={id,cached:m.cached===true}
         this.interrupt()
@@ -176,6 +257,7 @@ export class RoomLink{
   frame(packet){
     if(this.closed||this.active&&this.latest&&packet.frame<=this.latest.frame)return
     const {handover:h,...world}=packet
+    if(h.plan&&(!validPlan(h.plan,packet.frame,h.members)||h.plan.ids.includes(this.leader)))return
     if(!h.books){
       const prior=this.latest?.handover
       if(!prior)return
@@ -203,6 +285,11 @@ export class RoomLink{
     this.lastFrame=now()
     this.latest=packet
     this.deadline=0
+    if(this.rejoining){
+      this.rejoining=false
+      this.wokeAt=undefined
+      for(const id of this.mesh.links.keys())this.mesh.send(id,{type:'resumed',term:this.term})
+    }
     if(!this.active){
       this.active=true
       this.events.receive({type:'ready',id:seat[1],code:this.config.room,resumed:this.played||this.config.returning})
@@ -217,7 +304,8 @@ export class RoomLink{
       }
       this.reported=h.reports.length
     }
-    this.events.receive({...world,gameId:this.mesh.game,reports:h.reports,journal,
+    const standbys=validPlan(h.plan)?h.plan.ids.map(key=>h.members.find(m=>m[0]===key&&!m[2])?.[1]).filter(Number.isInteger):[]
+    this.events.receive({...world,gameId:this.mesh.game,reports:h.reports,journal,standbys,
       referee:h.members.find(m=>m[0]===this.leader)?.[1]})
     if(world.finished&&!this.closed)this.stop()
   }
@@ -246,24 +334,34 @@ export class RoomLink{
     },8)
   }
   lost(id){
-    if(this.room)this.room.leave(id,this.departed.has(id),now())
+    const time=now()
+    this.health.lost(id,time)
+    this.returning.delete(id)
+    this.backups.interrupted(id,time)
+    if(this.room)this.room.leave(id,this.departed.has(id),time)
     else if(id===this.leader&&this.latest)this.interrupt()
   }
   interrupt(){
     if(this.closed||this.deadline)return
     this.deadline=now()+REJOIN_SECONDS*1000
+    this.advertised=0
     this.active=false
     if(this.played)this.events.interrupted()
   }
   claim(id,term){
     if(!Number.isSafeInteger(term)||term<this.term)return
+    if(this.mesh.ws?.readyState===1&&this.directory?.term===term&&
+       this.directory.leader!==id&&this.mesh.roster.has(this.directory.leader))return
     const h=this.latest?.handover
-    if(h&&!h.members.some(([key])=>key===id))return
+    if(h&&rank(h,id)<0&&!(this.rejoining&&this.leader===id))return
     if(term===this.term&&id!==this.leader){
-      if(!h||rank(h,id)>=rank(h,this.leader))return
+      const order=this.termOrder
+      if(!order||!order.includes(id)||order.indexOf(id)>=order.indexOf(this.leader))return
     }
     if(id!==this.leader||term!==this.term){
       const previous=this.leader
+      if(term>this.term&&h)this.termOrder=this.priority(h)
+      this.hint=null
       this.election=null
       this.terminal=null
       if(this.played)this.interrupt()
@@ -285,7 +383,9 @@ export class RoomLink{
     if(this.room||!this.latest||m.term!==this.term||m.leader!==this.leader||
        !this.mesh.has(id)||this.departed.has(id)||rank(this.latest.handover,id)<0)return
     if(m.type==='recover'){
-      if(!Number.isSafeInteger(m.frame)||this.active&&now()-this.lastFrame<200)return
+      // A backup reply also endorses the successor. Two peers with a
+      // broken link between them must not both count the same witness.
+      if(!Number.isSafeInteger(m.frame)||this.active||this.electorate().candidate!==id)return
       const newer=this.latest.frame>m.frame
       this.mesh.send(id,{type:'backup',term:this.term,leader:this.leader,after:this.latest.handover.eventSeq,
         state:newer?this.latest:undefined,recent:newer?this.recent:undefined})
@@ -299,25 +399,62 @@ export class RoomLink{
         m.recent.some(e=>!Number.isSafeInteger(e?.seq)||e.seq>f.handover.eventSeq))return
       vote.best=f
       vote.recent=m.recent
+      this.learn(f.handover.plan)
     }
     vote.after.set(id,m.after)
     vote.pending.delete(id)
     if(!vote.pending.size)this.check()
   }
+  electorate(){
+    const order=this.priority(this.latest.handover)
+    // Loss of a single channel is not proof the other endpoint is gone.
+    // While the directory is reachable, use the same roster on every
+    // browser. Otherwise require replies from a majority of the remaining
+    // seats of the last shared snapshot before advancing a new Match.
+    const listed=this.mesh.ws?.readyState===1&&this.mesh.roster.has(this.id)&&!!this.directory
+    const eligible=order.filter(key=>!this.departed.has(key)&&
+      (key!==this.leader||this.rejoining&&key===this.id))
+    // On a directory restart a live RTC peer may not have reopened its
+    // socket yet. Do not shrink the electorate to the first arrival.
+    const voters=listed?eligible.filter(key=>this.mesh.roster.has(key)||this.mesh.has(key)):eligible
+    const online=voters.filter(key=>key===this.id||this.mesh.has(key))
+    const preferred=listed&&this.directory.leader
+    if(listed&&(this.directory.term>this.term||
+        preferred===this.leader&&preferred!==this.id&&this.mesh.roster.has(preferred)))return {}
+    const candidate=preferred&&voters.includes(preferred)?preferred:
+      (listed?voters:online).find(key=>!this.returning.has(key))
+    return {order,listed,voters,online,candidate}
+  }
   elect(){
     const h=this.latest.handover
-    const online=h.members.filter(([key,,held])=>!held&&!this.departed.has(key)&&
-      (key===this.id||this.mesh.has(key)))
-    if(online.find(([key])=>key!==this.vacant?.id)?.[0]!==this.id){this.election=null;return}
     const time=now()
+    // The last broadcast carrying a new order may only have reached one
+    // peer. Share that order before settling on a successor, even offline.
+    if(h.plan&&time-this.advertised>=600){
+      this.advertised=time
+      for(const id of this.mesh.links.keys())if(id!==this.leader)
+        this.mesh.send(id,{type:'succession',term:this.term,leader:this.leader,plan:h.plan,frame:this.latest.frame})
+    }
+    const {order,listed,voters,online,candidate}=this.electorate()
+    if(candidate!==this.id){
+      this.election=null
+      return
+    }
     const vote=this.election??={best:this.latest,recent:this.recent,started:time,
-      after:new Map([[this.id,h.eventSeq]]),pending:new Set(online.map(([id])=>id).filter(id=>
-        id!==this.id&&(id!==this.vacant?.id||this.vacant.cached)))}
-    for(const id of vote.pending)if(!this.mesh.has(id)||this.departed.has(id))vote.pending.delete(id)
-    if(vote.pending.size&&time-vote.started<backupWait){
+      after:new Map([[this.id,h.eventSeq]]),pending:new Set()}
+    const ask=(listed?voters:online).slice()
+    if(this.vacant?.cached&&this.mesh.has(this.vacant.id))ask.push(this.vacant.id)
+    vote.pending=new Set(ask.filter(id=>!vote.after.has(id)))
+    const required=Math.floor(voters.length/2)+1
+    const acknowledged=online.filter(key=>vote.after.has(key)).length
+    const repairing=listed&&online.length<voters.length&&time-vote.started<10000
+    if(acknowledged<required||repairing||vote.pending.size&&time-vote.started<backupWait){
       if(!vote.sent||time-vote.sent>=600){
         vote.sent=time
-        for(const id of vote.pending)this.mesh.send(id,{type:'recover',term:this.term,leader:this.leader,frame:vote.best.frame})
+        for(const id of vote.pending){
+          if(!this.mesh.has(id)){this.mesh.dial?.(id);continue}
+          this.mesh.send(id,{type:'recover',term:this.term,leader:this.leader,frame:vote.best.frame})
+        }
       }
       return
     }
@@ -336,6 +473,9 @@ export class RoomLink{
       }else room.leave(key,false,time)
     }
     this.room=room
+    this.termOrder=order
+    this.hint=null
+    this.backups.plan=null
     this.vacant=null
     this.leader=this.id
     this.term++
@@ -346,6 +486,7 @@ export class RoomLink{
   check(){
     if(this.closed)return
     const time=now()
+    if(this.timer&&this.active&&this.latest&&time>=this.health.next)this.survey(time)
     if(!this.played&&time-this.started>15000)return this.fail('直连超时，请确认在同一局域网且设备允许互访')
     if(!this.room&&this.active&&time-this.lastFrame>5000){
       const old=this.mesh.links.get(this.leader)
@@ -359,12 +500,20 @@ export class RoomLink{
     if(this.mesh.suspended)return
     if(this.terminal&&(!this.mesh.has(this.leader)||this.departed.has(this.leader)||this.vacant))
       return this.frame(this.terminal)
-    if(this.leader===this.id){
-      if(time-this.wokeAt>1800&&this.mesh.ws?.readyState===1&&
-         !this.latest.handover.members.some(([id,,held])=>!held&&id!==this.id&&this.mesh.has(id)))this.elect()
+    // Immediately after "online" both the roster and the mesh can be
+    // empty. A returning reserve must never elect itself from its stale
+    // copy during that gap. Wait for the new referee's first frame.
+    if(this.rejoining){
+      const roster=this.mesh.roster
+      if(time-this.wokeAt>backupWait&&this.mesh.ws?.readyState===1&&
+         roster.size===1&&roster.has(this.id)&&!this.mesh.links.size)this.elect()
       return
     }
-    if(this.vacant?.id===this.leader){this.elect();return}
+    if(this.leader===this.id)return
+    if(this.vacant?.id===this.leader){
+      if(this.mesh.has(this.leader)||time-this.lastFrame>350)this.elect()
+      return
+    }
     if(this.latest&&time-this.lastFrame>350&&(!this.mesh.has(this.leader)||this.departed.has(this.leader))){
       // A single isolated client must not fork an otherwise reachable room.
       if(this.departed.has(this.leader)||!this.mesh.roster.has(this.leader)||

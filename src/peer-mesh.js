@@ -30,7 +30,7 @@ export class PeerMesh{
       const {room,playerKey,returning}=this.config
       const {account,primary,secondary,armorTier,mods,mapId,roundCount,difficulty,bonusRule}=this.config
       const identity=account?{account,kit:{primary,secondary,armorTier,mods},rules:{mapId,roundCount,difficulty,bonusRule}}:{key:playerKey}
-      this.signal({type:'hello',room,...identity,instance:this.instance,game:this.game,returning,...this.events.role()})
+      this.signal({type:'hello',room,...identity,instance:this.instance,game:this.game,returning,watch:true,...this.events.role()})
     }
     ws.onmessage=e=>{
       if(this.ws!==ws)return
@@ -166,13 +166,21 @@ export class PeerMesh{
     if(this.roster.has(id))setTimeout(()=>this.dial(id),500)
   }
   check(){
+    // An operating system may still answer socket pings after the game
+    // has frozen. Let the directory expire a silent browser independently.
+    const now=time()
+    if(this.ws?.readyState===1&&(!this.aliveAt||now-this.aliveAt>=1500)){
+      this.aliveAt=now
+      this.signal({type:'alive'})
+    }
     for(const link of this.links.values()){
       const gone=this.ws?.readyState===1&&!this.roster.has(link.id)
-      if(time()-link.last>(link.open?(gone?1400:4600):9000))this.remove(link.id,link.key)
+      if(now-link.last>(link.open?(gone?1400:4600):9000))this.remove(link.id,link.key)
       else if(link.open&&link.dc.bufferedAmount<65536)this.send(link.id,'.')
     }
   }
   suspend(){
+    this.signal({type:'away'})
     this.suspended=true
     clearTimeout(this.retry)
     const ws=this.ws

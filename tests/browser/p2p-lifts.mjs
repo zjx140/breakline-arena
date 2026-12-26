@@ -120,12 +120,13 @@ for(const level of maps.filter(l=>l.floors&&(!ids.length||ids.includes(l.id)))){
     await a.evaluate(()=>window.forward(0))
     await all(p=>wait(p,()=>window.rider(0)?.c.phase==='moving'&&window.rider(1)?.c.phase==='moving'))
     const transfer=['mall','hotel'].includes(level.id)
+    const successor=await owner.evaluate(()=>window.peerStatus().standbys[0])
     if(transfer){
       await owner.evaluate(()=>window.addEventListener('pagehide',e=>e.stopImmediatePropagation(),{capture:true}))
       await owner.close()
       await all(p=>wait(p,()=>window.rider()?.term===2&&window.rider()?.playing))
       const resumed=await summary('in flight')
-      assert.ok(resumed.every(v=>v.referee===5))
+      assert.ok(resumed.every(v=>v.referee===successor))
     }
     await Promise.all([a,b].map(async(p,i)=>{
       const floor=i===0?last:1
@@ -137,7 +138,7 @@ for(const level of maps.filter(l=>l.floors&&(!ids.length||ids.includes(l.id)))){
       await move(p,i,'KeyS',3.55,false)
       await wait(p,n=>document.getElementById('routeHint').textContent.includes((n+1)+'F'),floor)
     }))
-    const host=transfer?b:owner
+    const host=transfer?(successor===5?b:a):owner
     const life=await host.evaluate(()=>window.placeAt(5,0,0))
     await wait(b,life=>window.rider()?.life===life,life)
     await move(b,0,'KeyW',3.77,true)

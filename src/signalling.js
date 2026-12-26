@@ -35,6 +35,11 @@ export class SignalRooms{
         const m=JSON.parse(raw)
         if(!ws.room)return this.hello(ws,m)
         const room=ws.room
+        if(m.type==='alive'){ws.aliveAt=Date.now();return}
+        if(m.type==='away'){
+          this.remove(ws)
+          return ws.close(1000)
+        }
         if(m.type==='exit'){
           this.remove(ws,true)
           return ws.close(1000)
@@ -47,10 +52,23 @@ export class SignalRooms{
           }
           return
         }
-        if(m.type==='lead'&&Number.isSafeInteger(m.term)&&m.term>room.term){
-          if(this.authority&&room.leader!==ws.id&&room.peers.has(room.leader))return
+        if(m.type==='standbys'){
+          // The directory only needs the two routes. No frame times,
+          // network measurements or gameplay state cross this socket.
+          if(ws.id!==room.leader||m.term!==room.term||!Number.isSafeInteger(m.version)||
+            m.version<=(room.plan?.version??0)||!Array.isArray(m.ids)||m.ids.length>2||
+            new Set(m.ids).size!==m.ids.length||!m.ids.every(id=>id!==ws.id&&room.peers.has(id)))return
+          room.plan={owner:ws.id,version:m.version,ids:m.ids}
+          this.roster(room)
+          return
+        }
+        const reassert=room.provisional&&m.term===room.term&&room.plan?.owner===ws.id
+        if(m.type==='lead'&&Number.isSafeInteger(m.term)&&(m.term>room.term||reassert)){
+          if(!reassert&&room.leader!==ws.id&&room.peers.has(room.leader))return
           room.term=m.term
           room.leader=ws.id
+          room.provisional=false
+          room.plan=null
           this.authority?.lead(room)
           return this.roster(room)
         }
@@ -108,6 +126,7 @@ export class SignalRooms{
     ws.key=key
     ws.id=id
     ws.instance=m.instance
+    if(m.watch)ws.aliveAt=Date.now()
     ws.room=room
     this.holds.delete(key)
     this.online.set(key,ws)
@@ -118,6 +137,7 @@ export class SignalRooms{
   }
   roster(room){
     const msg={type:'peers',ids:[...room.peers.keys()],leader:room.leader,term:room.term}
+    if(room.plan)msg.plan=room.plan
     if(this.authority)msg.names=Object.fromEntries([...room.peers].map(([id,p])=>[id,p.nickname]))
     for(const peer of room.peers.values())send(peer,msg)
   }
@@ -135,7 +155,8 @@ export class SignalRooms{
       // This is only a hint for subsequent arrivals. Established peers
       // transfer authority over their live WebRTC links, even offline.
       if(room.leader===ws.id){
-        room.leader=room.peers.keys().next().value
+        room.leader=room.plan?.ids.find(id=>room.peers.has(id))??room.peers.keys().next().value
+        room.provisional=true
         if(this.rooms.get(room.code)===room)this.authority?.lead(room)
       }
       this.roster(room)
@@ -145,7 +166,10 @@ export class SignalRooms{
     const now=Date.now()
     for(const [key,h] of this.holds)if(h.until<=now)this.holds.delete(key)
     for(const ws of sockets){
-      if(now-ws.lastSeen>5500)ws.terminate()
+      if(now-ws.lastSeen>5500||ws.aliveAt&&now-ws.aliveAt>6500){
+        this.remove(ws)
+        ws.terminate()
+      }
       else if(ws.readyState===1)ws.ping()
     }
   }

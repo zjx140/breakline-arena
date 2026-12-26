@@ -163,6 +163,7 @@ function leave(){
   $('game').hidden=true
   $('peerRole').hidden=true
   delete $('game').dataset.referee
+  delete $('game').dataset.standbys
   $('backdrop').hidden=$('lobby').hidden=false
   refreshWallets();syncLobby()
   if(hadWallet||$('start').hasAttribute('data-returning'))checkRoomWallet()
@@ -334,10 +335,16 @@ function receiveRoom(data,replay){
   if(myId===null||!timeline.accept(data,performance.now()))return
   const lastState=state
   state=data
-  if(data.referee!==undefined&&$('game').dataset.referee!==String(data.referee)){
-    $('game').dataset.referee=String(data.referee)
-    $('peerRole').hidden=false
-    $('peerRole').textContent='P2P 直连 · '+(myId===data.referee?'本机判定':'判定玩家 '+data.players[data.referee].name)
+  if(data.referee!==undefined){
+    const backups=data.standbys??[],roles=$('peerRole')
+    const label=id=>'#'+(id+1)+' '+data.players[id].name+(id===myId?'（我）':'')
+    const summary=['判定 '+label(data.referee),...backups.map((id,i)=>(i?'第二备用 ':'第一备用 ')+label(id))].join('　·　')
+    if(roles.hidden||roles.textContent!==summary){
+      $('game').dataset.referee=String(data.referee)
+      $('game').dataset.standbys=backups.join(',')
+      roles.hidden=false
+      roles.textContent=summary
+    }
   }
   gameId=data.gameId
   if(data.journal&&(!roomBook||roomBook.revision!==data.journal.revision||data.finished)){
@@ -568,6 +575,7 @@ function run(ms){
   const dt=Math.min(elapsed,.15)
   last=ms
   if(!paused){
+    const started=roomLink?performance.now():0
     age+=dt
     if(sim)advanceSolo(ms)
     else if(!state.intermission){
@@ -590,6 +598,7 @@ function run(ms){
       displayedThrow=mode&&vision.throwRange!==undefined
         ?{mode,slot,yaw,pitch,frame:throwFrame(shown)}:null
       hud(shown,player,dt,tab,age,touch,vision,mode)
+      if(roomLink)roomLink.health.rendered(started,performance.now()-started)
     }
     if(state.finished){end();return}
   }
