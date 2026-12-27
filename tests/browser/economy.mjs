@@ -194,7 +194,9 @@ async function run(){
       const usable=await c.evaluate(()=>{
         const panel=document.getElementById('respawn').getBoundingClientRect()
         const button=document.getElementById('respawnShop'),b=button.getBoundingClientRect()
-        return b.top>=panel.bottom&&button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))
+        const separate=b.top>=panel.bottom||b.left>=panel.right
+        return separate&&Math.min(panel.top,b.top)>innerHeight*.62&&b.right<=innerWidth&&b.bottom<=innerHeight&&
+          button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))
       })
       assert.ok(usable,'respawn price button needs a clear touch target at '+width)
     }

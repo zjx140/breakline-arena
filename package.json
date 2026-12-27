@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "test:damage-view": "node --test tests/damage-view.test.js tests/fall.test.js && node tests/browser/solo-damage-view.mjs && node tests/browser/combat.mjs && node tests/browser/p2p-damage-view.mjs",
     "test:maps": "node --test tests/maps.test.js tests/navigation.test.js tests/supply-layout.test.js tests/ascents.test.js tests/indoor.test.js tests/lifts.test.js && node tests/browser/maps.mjs && node tests/browser/harbor.mjs",
     "test:lifts": "node --test tests/indoor.test.js tests/lifts.test.js && node tests/browser/indoor-touch.mjs && node tests/browser/p2p-lifts.mjs && node tests/browser/p2p-atria.mjs",
     "test:maps-p2p": "node tests/browser/p2p-maps.mjs",

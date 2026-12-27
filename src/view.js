@@ -10,6 +10,7 @@ import {UtilityView,DazePass,flashFrame} from './utility-view.js'
 import {ShotView} from './shot-view.js'
 import {smokeBetween,flashAim} from './utility.js'
 import {planFall} from './fall.js'
+import {KillCamera,sameFighter,KILL_SHOT_SECONDS} from './kill-camera.js'
 export {planFall}
 import {createActor, createViewModel} from './models.js'
 import {current,modsOf} from './gear.js'
@@ -112,6 +113,7 @@ export class View {
   }
   reset(){
     this.effects.detach()
+    this.killCamera=this.lastKiller=this.closingShot=null
     this.trails?.clear()
     this.pickups?.clear()
     this.aim=this.kick=0
@@ -122,6 +124,38 @@ export class View {
       obj.a.visible=false
       obj.label.hidden=true
     }
+  }
+  rememberKiller(me,from){
+    this.lastKiller={victim:{id:me.id,seat:me.seat,life:me.life},
+      killer:{id:from.id,seat:from.seat,life:from.life,x:from.x,y:from.y,z:from.z}}
+  }
+  // On a non-final round the simulation clears the battlefield immediately.
+  // Keep only the renderer's last poses while the shared break clock runs.
+  beginClosingShot(me,events){
+    const camera=this.camera
+    let shot=this.killCamera
+    const elapsed=shot?.age??0
+    if(!shot){
+      const hit=events.find(e=>e.type==='hit'&&e.kill&&e.to===me.id&&e.toSeat===me.seat&&e.toLife===me.life)
+      const actor=hit&&this.actors[hit.id]
+      if(!actor?.a.visible||actor.seat!==hit.seat||actor.life!==hit.life)return
+      const {x,y,z}=camera.position
+      const victim={id:me.id,seat:me.seat,life:me.life,x,y:y-1.58,z}
+      const killer={id:hit.id,seat:hit.seat,life:hit.life,...actor.a.position}
+      shot=new KillCamera(victim,killer,camera)
+    }
+    if(!sameFighter(me,shot.victim)||elapsed>=KILL_SHOT_SECONDS)return
+    this.closingShot={shot,elapsed,fov:camera.fov}
+  }
+  drawClosingShot(seconds){
+    const {shot,elapsed,fov}=this.closingShot
+    const {camera,renderer}=this
+    camera.fov=fov
+    shot.draw(camera,null,null,this.level,seconds+elapsed)
+    camera.updateProjectionMatrix()
+    renderer.setRenderTarget(null)
+    renderer.clear()
+    renderer.render(this.scene,camera)
   }
   shot(p,event,self,stamp,restore=false){
     // A pulse has its own in-flight mesh. Its slot is already empty in
@@ -153,7 +187,6 @@ export class View {
     this.aim+=(targetAim-this.aim)*(1-Math.exp(-23*dt))
     if(Math.abs(targetAim-this.aim)<1e-6)this.aim=targetAim
     camera.fov=(innerWidth<innerHeight?84:70)/(1+(w.zoom-1)*this.aim)
-    camera.updateProjectionMatrix()
     camera.rotation.set(aimedPitch(me,pitch),yaw+me.recoilX,0,'YXZ')
     const bob=me.climbing ? .04*Math.sin(me.y*6) : .022*Math.sin(t*16)*me.moving
     camera.position.set(me.x,me.y+1.58+bob,me.z)
@@ -162,8 +195,17 @@ export class View {
       // A network frame replaces the fall plan as the cabin moves. Cache
       // only the fallback for snapshots without an authoritative plan.
       if(me.fall||own.fall?.life!==me.life)own.fall=me.fall??planFall(me,true,state.players,this.level)
-      fallCamera(camera,me,own.fall,RESPAWN-me.spawnIn)
-    }
+      const killer=me.fall?.killer??(this.lastKiller&&sameFighter(me,this.lastKiller.victim)?this.lastKiller.killer:null)
+      const age=RESPAWN-me.spawnIn
+      if(killer){
+        if(!this.killCamera?.matches(me,killer))this.killCamera=new KillCamera(me,killer,camera)
+        this.killCamera.draw(camera,me,state.players[killer.id],this.level,age)
+      }else{
+        this.killCamera=null
+        fallCamera(camera,me,own.fall,age)
+      }
+    }else this.killCamera=this.lastKiller=null
+    camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
     const labels=[]
     for(const p of state.players) {
@@ -175,7 +217,7 @@ export class View {
       else if(obj.flashTime!==undefined)obj.flash=t<obj.flashTime?0:Math.max(0,1-15*(t-obj.flashTime))
       const dead=p.hp<=0, age=dead?RESPAWN-p.spawnIn:-1
       if(!dead)obj.fall=null
-      a.visible=dead?age<2.89&&(p.id!==me.id||age>.07):p.id!==me.id
+      a.visible=dead?age<2.89&&(p.id!==me.id||age>.07&&(!this.killCamera||camera.position.distanceTo(p)>2.1)):p.id!==me.id
       if(!a.visible)continue
       const pos=a.position
       let airborne=!p.grounded
@@ -206,12 +248,16 @@ export class View {
       const visible=!me.blind&&!smokeBetween(state.clouds,me.x,me.y+1.58,me.z,p.x,p.y+1.5,p.z)&&
         clearView(me.x,me.y+1.58,me.z,p.x,p.y+1.5,p.z,this.level)
       obj.seen=visible
-      if(!visible||camera.position.distanceTo(pos)<1.3)continue
+      const focus=this.killCamera
+      if(focus){
+        if(!sameFighter(p,focus.killer)||!clearView(camera.position.x,camera.position.y,camera.position.z,p.x,p.y+1.5,p.z,this.level)||
+          smokeBetween(state.clouds,camera.position.x,camera.position.y,camera.position.z,p.x,p.y+1.5,p.z))continue
+      }else if(!visible||camera.position.distanceTo(pos)<1.3)continue
       const screen=v.set(pos.x,pos.y+2.02,pos.z).project(camera)
       if(screen.z>=1||screen.z<0||Math.abs(screen.x)>1||Math.abs(screen.y)>1)continue
       label.hidden=false
-      label.className=enemy?'enemy':''
-      const text=(p.shield>0?'◇ ':enemy?'▼ ':'◆ ')+p.name+(p.takeover?' · AI':'')
+      label.className=focus?'enemy killer':enemy?'enemy':''
+      const text=(focus?'击杀者  ':p.shield>0?'◇ ':enemy?'▼ ':'◆ ')+p.name+(p.takeover?' · AI':'')
       if(label.textContent!==text)label.textContent=text
       const x=(screen.x+1)*innerWidth/2
       let y=(1-screen.y)*innerHeight/2
@@ -221,6 +267,7 @@ export class View {
     }
     const r=this.renderer
     const vision=flashFrame(me,this.motion.matches,camera,innerHeight)
+    vision.heading=camera.rotation.y
     vision.level=this.level
     const preview=throwMode&&w.limited&&me.hp>0?{mode:throwMode,yaw,pitch}:null
     vision.throwRange=this.effects.aim(this.level,me,w.id,preview,camera)
