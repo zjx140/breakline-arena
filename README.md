@@ -4,7 +4,7 @@ Three.js 第一人称 5 对 5 团队死斗，共十五张地图。每场可选 1
 
 ## 直接开始
 
-**[下载 Windows x64 免安装包 v1.3.1（P2P 室内同步修复版）](https://github.com/zjx140/breakline-arena/releases/download/v1.3.1/BREAKLINE-LAN-Win64-v1.3.1.zip)**　完整解压后双击 `启动局域网.cmd`，无需另装 Node.js。查看[本次修复与升级说明](https://github.com/zjx140/breakline-arena/releases/tag/v1.3.1)。
+**[下载 Windows x64 免安装包 v1.3.2（方向受击提示与阵亡镜头）](https://github.com/zjx140/breakline-arena/releases/download/v1.3.2/BREAKLINE-LAN-Win64-v1.3.2.zip)**　完整解压后双击 `启动局域网.cmd`，无需另装 Node.js。查看[本次更新与升级说明](https://github.com/zjx140/breakline-arena/releases/tag/v1.3.2)。
 
 **局域网 P2P 对战**　选择一台电脑启动网页和房间入口，其他玩家用浏览器打开同一个 LAN 地址。游戏中的操作与战场状态通过 WebRTC 在玩家之间直连。升级后，所有玩家请在下一场开始前刷新页面，确保使用同一版本。详见[组局步骤](#同一局域网组局)。
 
