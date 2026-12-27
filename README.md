@@ -6,6 +6,8 @@ Three.js 第一人称 5 对 5 团队死斗，共十五张地图。每场可选 1
 
 本分支 `codex/p2p-accounts` 从 v1.3.1 分出。账号版要求联机玩家登录。所有房间使用同一台中心服务器，玩家浏览器之间通过 WebRTC 直接传输战局。旧版客户端与本版不能混用。
 
+**[账号版 v2.0.0-accounts.3 预发布](https://github.com/zjx140/breakline-arena/releases/tag/v2.0.0-accounts.3)**　管理员可下载 [Windows x64 免安装包](https://github.com/zjx140/breakline-arena/releases/download/v2.0.0-accounts.3/BREAKLINE-Center-Win64-2.0.0-accounts.3.zip) 或 [Docker 部署包](https://github.com/zjx140/breakline-arena/releases/download/v2.0.0-accounts.3/BREAKLINE-Center-Docker-2.0.0-accounts.3.zip)。升级前请备份账号库，保留原有数据目录和证书配置。
+
 **联机玩家**　请打开管理员提供的 HTTPS 游戏网址，在大厅右上角注册或登录，选择「P2P 联机」并输入房间码。只需浏览器，详见[联机步骤](#登录与联机组局)。
 
 **服务器管理员**　在独立电脑上按[中心服务部署说明](./DEPLOY.md)启动一个服务。可选择 Windows x64 免安装服务端、Node.js 或 Docker Compose。使用源码在本机试运行时，先执行 `npm ci` 和 `npm start`，再访问 [本机大厅](http://127.0.0.1:5173)。
