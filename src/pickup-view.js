@@ -251,8 +251,8 @@ export class PickupView {
         model.rotation.set(-.17,facing+.38*Math.sin(phase),.13*Math.cos(phase),'YXZ')
       }
       if(sign){
-        // Tuck away in interaction range to leave a clear centre view.
-        sign.visible=d>2.2
+        // Keep the centre clear at close range and during the death shot.
+        sign.visible=d>2.2&&me.hp!==0
         const size=Math.min(2.25,type==='station'?.88+d*.04:1.08+d*.024)
         sign.scale.set(size,size*.3125,1)
         sign.position.y=(type==='station'?.94:type==='drop'?.68:1.24)+.023*Math.sin(phase)

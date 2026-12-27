@@ -1,6 +1,6 @@
-#damage{opacity:0;pointer-events:none;color:white}
-#damage:not(.danger) .critical,#damage.danger .normal{display:none}
-#damage .edges{position:absolute;inset:0;width:100%;height:100%}
-#damage .halo{position:absolute;left:50%;top:50%;width:clamp(126px,32vmin,370px);height:auto;transform:translate(-50%,-50%)}
+#damage{opacity:0;pointer-events:none;color:white;overflow:hidden}
+#damage .incoming{position:absolute;inset:0}
+#damage .edge,#damage .halo{position:absolute;left:50%;top:50%}
+#damage .edge{width:110vmin;height:58vmin;transform:translate(-50%,-50%) translate(var(--x),var(--y)) rotate(var(--a));background:radial-gradient(closest-side,#ff0c00ba,#ed0e0452 43%,#de030000)}
+#damage .halo{width:clamp(136px,36vmin,400px);height:auto;transform:translate(-50%,-50%) rotate(var(--a))}
 #damage strong{position:absolute;top:72%;left:50%;transform:translate(-50%,-50%);padding:4px 14px;font:bold clamp(14px,2.2vmin,20px) "Microsoft YaHei",sans-serif;letter-spacing:.16em;background:#a90d0abf;border-inline:3px solid #ff7667;text-shadow:0 0 5px #850000}
-@media(prefers-reduced-motion:reduce){#damage{transition:opacity .24s}}

@@ -132,6 +132,7 @@ tr.self{color:#fff4ce;background:#ff834522}
 #zoom:before{content:"";position:absolute;inset:-15vmax;translate:var(--sway,none);background:linear-gradient(#111,#111) center/100% 1px no-repeat,linear-gradient(#111,#111) center/1px 100% no-repeat;mask:radial-gradient(circle,transparent 41px,#000 43px)}
 #names span{position:absolute;left:0;top:0;white-space:nowrap;font-size:13px;font-weight:bold;padding:1px 4px;background:#08111a78;will-change:transform;color:#c2f3ff}
 #names .enemy{color:#ffcfb0}
+#names .killer{font-size:clamp(12px,1.8vmin,16px);color:#fff;background:#25151bdf;border-bottom:2px solid #ff5939;padding:3px 10px}
 #target{left:50%;top:50%;width:100px;height:100px;transform:translate(-50%,-50%);color:var(--idle-color,#87ffff)}
 #target svg{width:100%;height:100%;overflow:visible}
 #throwGuide{bottom:calc(50% + clamp(54px,14vh,136px));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;white-space:nowrap;padding:7px 13px;border-radius:4px;background:#071b30dd;border-bottom:2px solid var(--throw-tone);font-size:13px;color:#edf6ff}
@@ -181,8 +182,10 @@ tr.self{color:#fff4ce;background:#ff834522}
 #info{top:55%;font-weight:600;font-size:14px}
 #impact{top:41%;left:50%;transform:translate(-50%,-100%);padding:4px 10px;color:#fff;white-space:nowrap;background:#05152ac9;font-size:14px;font-weight:700;border-radius:2px}
 #impact strong{color:#ffe0a7}#impact span{color:#84e6ff}
-#respawn{top:70%;background:#08152ae0;padding:10px 26px;border-top:2px solid var(--orange)}
+#respawn{bottom:4%;background:#08152ae0;padding:10px 26px;border-top:2px solid var(--orange)}
+#hud:has(#respawn:not([hidden])) :is(#life,#item,#slots,#info,#gearLine){visibility:hidden}
 #respawn strong{display:block;font-size:21px;margin:4px 0}
+@media(max-height:520px){#respawn{font-size:12px;padding:5px 15px}#respawn strong{font-size:16px;margin:1px 0}}
 #hint{bottom:5%;font-size:14px;background:#051729aa;padding:8px 14px}
 #life,#item{bottom:5%;display:flex;align-items:center;gap:14px;font:bold 45px/1 Arial;padding:12px 24px 12px 14px;background:linear-gradient(90deg,#061222c9,transparent)}
 #life{display:grid;left:3%;gap:5px;font-size:33px;font-variant-numeric:tabular-nums}

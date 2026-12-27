@@ -171,8 +171,15 @@ export function onEvent(event,state,me,view){
       set('notice',(event.critical?'暴击  ':'')+'击败 '+to.name)
     }
   }else if(to.id===me.id&&(event.toSeat===undefined||event.toSeat===me.seat)&&(event.toLife===undefined||event.toLife===me.life)){
-    triggerAlert(event,me);fx('hurt')
-    if(event.kill)killer=(event.fromName??from.name)+'　/　'+weapons[event.weapon].name
+    // Match.tick is a method in solo play. Only network snapshots expose
+    // a numeric tick for the delayed hit currently being presented.
+    const elapsed=state.frame&&Number.isFinite(event.tick)?Math.max(0,(state.tick-event.tick)*STEP):0
+    triggerAlert(event,me,same?from:null,elapsed)
+    fx('hurt')
+    if(event.kill){
+      killer=(event.fromName??from.name)+'　/　'+weapons[event.weapon].name
+      if(same&&!me.fall?.killer)view.rememberKiller?.(me,from)
+    }
   }
   if(event.kill){
     const line=document.createElement('div')
@@ -189,7 +196,7 @@ export function hud(state,p,dt,tab,age,touch,vision,throwMode=null){
   const mods=modsOf(p,w)
   for(const f of feed)f.ttl-=dt
   while(feed[0]?.ttl<=0)feed.shift().line.remove()
-  updateAlert(p,dt)
+  updateAlert(p,dt,vision.heading)
   updateVision(state,p,vision)
   showStreakMeter(p,state.bonusRule)
   $('impact').hidden=(impact-=dt)<=0||p.hp<=0
@@ -267,8 +274,11 @@ export function hud(state,p,dt,tab,age,touch,vision,throwMode=null){
   $('respawn').hidden=p.hp>0
   $('respawnShop').hidden=p.hp>0||!touch||state.finished
   if(p.hp<=0){
-    $('respawn').innerHTML=(killer?'被 '+esc(killer)+' 击败':'已阵亡')+'<strong>'+Math.max(1,Math.ceil(p.spawnIn-1e-9))+' 秒后复活</strong>'+(touch?'':'按 B 换装 · 新购 8 折')
-  }
+    const cause=p.fall?.killer
+    const label=cause?cause.name+'　/　'+weapons[cause.weapon].name:killer
+    const content=(label?'被 '+esc(label)+' 击败':'已阵亡')+'<strong>'+Math.max(1,Math.ceil(p.spawnIn-1e-9))+' 秒后复活</strong>'+(touch?'':'按 B 换装 · 新购 8 折')
+    if($('respawn').innerHTML!==content)$('respawn').innerHTML=content
+  }else killer=''
   const slots=gearList(p).map((k,i)=>{
     const full=hasSlot(p,i)
     if(i>=4){

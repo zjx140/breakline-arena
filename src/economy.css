@@ -29,8 +29,12 @@ i.coin,.mod i.coin{
 #entryCost small{font-size:12px;font-weight:700}
 #entryCost b{font:bold 18px/1 Arial}
 #cashHud{font:bold 14px Arial;background:#07182ad9;padding:4px 9px;border-radius:2px;margin-bottom:3px}
-#respawnShop{left:50%;transform:translateX(-50%);background:var(--gold);color:#0a1b30;bottom:15%;border-radius:4px;pointer-events:auto;touch-action:none;z-index:2;min-width:154px}
-#hud:has(#respawnShop:not([hidden])) #respawn{top:auto;bottom:calc(15% + 54px);width:min(90vw,330px);padding:8px 12px}
+#respawnShop{left:50%;transform:translateX(-50%);background:var(--gold);color:#0a1b30;bottom:max(4%,env(safe-area-inset-bottom));border-radius:4px;pointer-events:auto;touch-action:none;z-index:2;width:154px;height:46px}
+#hud:has(#respawnShop:not([hidden])) #respawn{top:auto;bottom:calc(max(4%,env(safe-area-inset-bottom)) + 54px);width:min(90vw,330px);padding:8px 12px}
+@media(min-width:520px){
+ #hud:has(#respawnShop:not([hidden])) #respawn{bottom:max(4%,env(safe-area-inset-bottom));left:calc(50% - 83px)}
+ #respawnShop{left:calc(50% + 171px);bottom:calc(max(4%,env(safe-area-inset-bottom)) + 5px)}
+}
 #game:has(#respawnShop:not([hidden])) #touch>:not(#touchPause){visibility:hidden}
 .pause-wallet{display:flex;align-items:center;justify-content:space-between;padding:9px 13px;background:#07172c;margin-bottom:11px;color:var(--muted)}
 .pause-wallet .cash{font-size:18px}

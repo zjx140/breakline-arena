@@ -85,10 +85,16 @@ export function indoorProbe(){
         if(myId===5&&p.life>watch)near(this.camera.rotation.y,p.yaw+p.recoilX,'respawn yaw')
       }
       const victim=world.players[5],body=this.actors[5].a
-      // The shot is fired with both feet on the cabin. Check the actual
-      // fallen model and fully pulled-back death camera against the rig.
+      // Both players ride the cabin. The camera now pushes along the
+      // eye-level line between them instead of retreating above the body.
+      if(!p.hp&&myId===5&&RESPAWN-p.spawnIn>1.4){
+        const shooter=world.players[0]
+        if(this.killCamera?.killer.id!==shooter.id)bad('wrong killer',tick)
+        const center=this.camera.position.clone().set(shooter.x,shooter.y+1.1,shooter.z).project(this.camera)
+        near(center.x,0,'killer camera x');near(center.y,0,'killer camera y')
+      }
       r.push(!victim.hp&&body.visible?body.position.y-c.y:null,
-        !p.hp&&myId===5&&RESPAWN-p.spawnIn>.84?cam.y-c.y-2.28:null)
+        !p.hp&&myId===5&&RESPAWN-p.spawnIn>.84?cam.y-c.y-1.58:null)
       queueMicrotask(()=>{
         const vals=[p.hp,p.armor,p.ammo[p.slot],...world.score]
         const actual=['hp','armor','ammo','blue','red'].map(id=>$(id).textContent)

@@ -4,6 +4,7 @@ import {nearby} from './supplies.js'
 import {settings as s,$,toast,enableAudio,fx,syncMusic,updateMatchAudio,playImpact,resultCue} from './settings.js'
 import {lobby,initMenu,closeDialog,back,modal,armory,pauseMenu,finish,syncLobby,refreshOffer,lowFunds,checkRoomWallet,accountDialog} from './menu.js'
 import {View} from './view.js'
+import {KILL_SHOT_SECONDS} from './kill-camera.js'
 import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
 import {resetStreaks} from './streak.js'
 import {RESPAWN,REJOIN_SECONDS} from './rules.js'
@@ -419,19 +420,23 @@ function syncRound(){
   }
   if(!state.intermission)return
   if(panel.hidden){
-    clearInput()
-    resetHud()
-    $('toast').hidden=true
-    // The last broadcast can contain live shots as well as silent history.
-    // Play those shots once before showing the intermission.
-    presentEvents(true)
-    hitFeedback.length=0
+    if(!view.closingShot){
+      clearInput()
+      resetHud()
+      $('toast').hidden=true
+      // The last broadcast can contain live shots as well as silent history.
+      presentEvents(true)
+      hitFeedback.length=0
+      $('game').classList.add('between')
+      if(!paused)view.beginClosingShot(me,state.events)
+    }
+    // Never hold the room or move the next round's starting time.
+    if(view.closingShot&&view.closingShot.elapsed+INTERMISSION-state.intermission<KILL_SHOT_SECONDS)return
     view.reset()
     const outcome=outcomeFor(state.score,me.team)
     panel.dataset.result=outcome
     panel.innerHTML=roundBreak(state,me,outcome,roundMoney(shopContext(),state))
     panel.hidden=false
-    $('game').classList.add('between')
     if(!paused)resultCue(outcome)
   }
   // The authoritative countdown also works for a late join or a paused
@@ -513,6 +518,7 @@ function end(){
   // Only the presentation clock runs; match points and timers are final.
   const newest=Math.max(...state.players.filter(p=>p.hp<=0).map(p=>p.spawnIn))
   let remaining=1.12-(RESPAWN-newest)
+  if(me.hp<=0&&me.fall?.killer)remaining=Math.max(remaining,KILL_SHOT_SECONDS-(RESPAWN-me.spawnIn))
   for(const e of state.explosions||[])remaining=Math.max(remaining,EXPLOSION_SECONDS[e.kind]-e.age)
   if(lobby.dialog||remaining<=0)return showResults()
   cancelAnimationFrame(frame)
@@ -600,6 +606,7 @@ function run(ms){
       hud(shown,player,dt,tab,age,touch,vision,mode)
       if(roomLink)roomLink.health.rendered(started,performance.now()-started)
     }
+    if(state.intermission&&view.closingShot)view.drawClosingShot(INTERMISSION-state.intermission)
     if(state.finished){end();return}
   }
   frame=requestAnimationFrame(run)

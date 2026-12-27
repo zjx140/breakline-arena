@@ -534,7 +534,12 @@ export class Match {
   applyHits(p,weapon,damage,pulse){
     // The original seat may now be occupied by another player.
     const source=pulse?{id:pulse.owner,seat:pulse.seat,life:pulse.life,fromName:pulse.ownerName,projectile:pulse.id}:{id:p.id}
+    // Freeze the direction at impact. Late packets must not use a shooter
+    // who has since moved away or a new occupant of either seat.
+    const attacker=p??{x:pulse.origin[0],y:pulse.origin[1]-1.58,z:pulse.origin[2]}
     for(const [q,hits] of damage) {
+      if(q.hp<=0)continue
+      const incoming=[attacker.x-q.x,attacker.y-q.y,attacker.z-q.z]
       const result=resolveDamage(q,hits)
       // HP loss is counted first. Only the remaining team points can be
       // debited as a streak bonus, never as additional personal damage.
@@ -547,6 +552,11 @@ export class Match {
         // Resolve the resting pose once, before other actors move or leave.
         q.fall=planFall(q,true,this.players,this.level)
         q.fall.tick=this.tickNumber
+        q.fall.startY=q.y
+        // Part of the fall snapshot, so a reconnect or referee handover
+        // can restore the shot even without replaying the kill event.
+        q.fall.killer={id:source.id,seat:source.seat??p?.seat,life:source.life??p?.life,
+          name:source.fromName??p?.name,weapon,x:attacker.x,y:attacker.y,z:attacker.z}
         if(p){
           p.kills++
           if(result.critical)p.critical++
@@ -561,7 +571,7 @@ export class Match {
       }
       const points=loss+bonus
       this.score[q.team]-=points
-      this.emit({type:'hit',...source,to:q.id,...result,points,bonus,streak:p?.streak??0,weapon})
+      this.emit({type:'hit',...source,to:q.id,incoming,...result,points,bonus,streak:p?.streak??0,weapon})
       if(result.kill&&p?.streak>=STREAK_START){
         // Freeze identity and level at the instant of each elimination. One
         // frame can contain several awards or even the attacker's own death.
