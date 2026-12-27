@@ -2,7 +2,7 @@ import {Match,MatchClock,STEP,clamp} from './match.js'
 import {current,validateGear,gearList,hasSlot,firstSlot,EMPTY_SLOT} from './gear.js'
 import {nearby} from './supplies.js'
 import {settings as s,$,toast,enableAudio,fx,syncMusic,updateMatchAudio,playImpact,resultCue} from './settings.js'
-import {lobby,initMenu,closeDialog,back,modal,armory,pauseMenu,finish,syncLobby,refreshOffer,lowFunds,checkRoomWallet} from './menu.js'
+import {lobby,initMenu,closeDialog,back,modal,armory,pauseMenu,finish,syncLobby,refreshOffer,lowFunds,checkRoomWallet,accountDialog} from './menu.js'
 import {View} from './view.js'
 import {KILL_SHOT_SECONDS} from './kill-camera.js'
 import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
@@ -22,6 +22,8 @@ import {EXPLOSION_SECONDS,fadeExplosions} from './utility.js'
 import {playerId,settleFrame,lobbyWallet,refreshWallets,soloBook} from './wallet.js'
 import {budgetGear,quote} from './economy.js'
 import {gold,roundMoney} from './economy-ui.js'
+import {centered,cloud,accountStatus,refreshAccount,enqueueReceipt} from './account-client.js'
+import {approveGear} from './account-proof.js'
 
 const canvas=$('world')
 let view,sim,socket,state,me,myId,life,inventoryVersion,frame,last=0,simAt=0,simClock,age=0,sendTimer=0,roomLink
@@ -162,18 +164,28 @@ function leave(){
   $('game').hidden=true
   $('peerRole').hidden=true
   delete $('game').dataset.referee
+  delete $('game').dataset.standbys
   $('backdrop').hidden=$('lobby').hidden=false
   refreshWallets();syncLobby()
   if(hadWallet||$('start').hasAttribute('data-returning'))checkRoomWallet()
   syncMusic()
   $('start').disabled=false
 }
-function equip(gear,cost,callback){
+async function equip(gear,cost,callback){
   if(waitingOrder)return
   const next=validateGear(gear)
   const request={type:'gear',...next,cost,life,round:state.round,order:++order}
   if(sim)return callback(sim.planGear(myId,request))
   waitingOrder={order,callback}
+  if(centered&&cost){
+    const link=roomLink
+    try{request.approval=await approveGear(link,next,request.round,cost,shopContext().discount)}
+    catch(e){
+      if(waitingOrder?.order===request.order){waitingOrder=null;callback({error:e.message})}
+      return
+    }
+    if(link!==roomLink||waitingOrder?.order!==request.order)return
+  }
   send(request)
 }
 function interact(action,access,floor){
@@ -204,16 +216,32 @@ function liftControl(mode,index){
   fx('click',.65)
   return true
 }
-function start(replay,cheap=false){
-  if(playing||waiting)return
+let checking=false
+async function authorize(replay,cheap){
+  const previous=cloud.user?.id
+  checking=true
+  $('start').disabled=true
+  try{await refreshAccount();await checkRoomWallet()}
+  finally{checking=false;$('start').disabled=false}
+  if(!lobby.mode||playing||waiting||lobby.dialog)return
+  if(!cloud.user)return accountDialog(()=>start(replay,cheap))
+  if(previous&&previous!==cloud.user.id)return toast('账号已切换，请重新确认配装')
+  if(cloud.error||cloud.pending)return toast(accountStatus())
+  start(replay,cheap,true)
+}
+function start(replay,cheap=false,authorized=false){
+  if(playing||waiting||checking)return
+  if(lobby.mode&&centered&&!authorized)return authorize(replay,cheap)
   refreshWallets()
   const bank=lobbyWallet(lobby.mode)
   const bill=quote(cheap?budgetGear:s)
-  if(!lobby.mode&&!cheap&&bank.balance<bill.total)return lowFunds(bill.total,bank.balance,()=>start(replay,true))
+  const returning=!replay&&$('start').hasAttribute('data-returning')
+  if((!lobby.mode||centered&&!returning)&&!cheap&&bank.balance<bill.total)
+    return lowFunds(bill.total,bank.balance,()=>{closeDialog();start(replay,true)})
   $('toast').hidden=true
   if(lobby.mode&&location.protocol==='file:'){
-    modal('lan-help','启动局域网对战',
-      '<p>1. 房主双击游戏目录中的「启动局域网.cmd」，保留命令行窗口。<br><br>2. 所有玩家连入同一个网络，用浏览器打开窗口中显示的 LAN 地址。<br><br>3. 在对战模式中选择局域网，输入相同房间码后开始对战。空位会由 AI 补齐。</p><button class="primary" data-action="close">返回大厅</button>',{})
+    modal('lan-help','从中心服务器进入联机',
+      '<p>本地文件可直接玩人机对战。联机时请打开管理员提供的 HTTPS 游戏网址，登录联机账号后输入相同房间码。所有房间共用一个联机钱包。</p><button class="primary" data-action="close">返回大厅</button>',{})
     return
   }
   enableAudio()
@@ -235,14 +263,15 @@ function start(replay,cheap=false){
   $('start').disabled=true
   age=life=sendTimer=0
   myId=null
-  const config={name:s.name,...bill.gear,difficulty:replay?.difficulty??s.difficulty,room:lobby.room,
+  const config={name:cloud.user?.nickname??s.name,...bill.gear,difficulty:replay?.difficulty??s.difficulty,room:lobby.room,
     mapId:getMap(replay?.mapId??s.mapId).id,bonusRule:replay?.bonusRule??s.bonusRule,roundCount:replay?.roundCount??s.roundCount}
   if(lobby.mode){
     waiting=true
     modal('joining','正在建立 P2P 直连','<p>局域网　·　#'+lobby.room+'</p><button class="plain" data-action="close">取消</button>',{close:leave})
-    const returning=!replay&&$('start').hasAttribute('data-returning')
-    roomLink=new RoomLink({playerKey:playerId(),...config,returning,affordable:bill.total<=bank.balance},{
+    const account=cloud.user?.id
+    roomLink=new RoomLink({...(centered?{account}:{playerKey:playerId()}),...config,returning,affordable:bill.total<=bank.balance},{
       socket:ws=>{socket=ws},
+      settle:centered?result=>enqueueReceipt(account,result):undefined,
       receive:data=>receiveRoom(data,replay),
       interrupted:reconnecting,
       countdown:seconds=>{$('rejoinSeconds').textContent=seconds},
@@ -289,7 +318,7 @@ function receiveRoom(data,replay){
   }
   if(data.type==='funds'){
     leave()
-    lowFunds(data.cost,data.book.balance,()=>start(replay,true))
+    lowFunds(data.cost,data.book?.balance??lobbyWallet(true).balance,()=>{closeDialog();start(replay,true)})
     return
   }
   if(data.type==='gearResult'){
@@ -307,10 +336,16 @@ function receiveRoom(data,replay){
   if(myId===null||!timeline.accept(data,performance.now()))return
   const lastState=state
   state=data
-  if(data.referee!==undefined&&$('game').dataset.referee!==String(data.referee)){
-    $('game').dataset.referee=String(data.referee)
-    $('peerRole').hidden=false
-    $('peerRole').textContent='P2P 直连 · '+(myId===data.referee?'本机判定':'判定玩家 '+data.players[data.referee].name)
+  if(data.referee!==undefined){
+    const backups=data.standbys??[],roles=$('peerRole')
+    const label=id=>'#'+(id+1)+' '+data.players[id].name+(id===myId?'（我）':'')
+    const summary=['判定 '+label(data.referee),...backups.map((id,i)=>(i?'第二备用 ':'第一备用 ')+label(id))].join('　·　')
+    if(roles.hidden||roles.textContent!==summary){
+      $('game').dataset.referee=String(data.referee)
+      $('game').dataset.standbys=backups.join(',')
+      roles.hidden=false
+      roles.textContent=summary
+    }
   }
   gameId=data.gameId
   if(data.journal&&(!roomBook||roomBook.revision!==data.journal.revision||data.finished)){
@@ -546,6 +581,7 @@ function run(ms){
   const dt=Math.min(elapsed,.15)
   last=ms
   if(!paused){
+    const started=roomLink?performance.now():0
     age+=dt
     if(sim)advanceSolo(ms)
     else if(!state.intermission){
@@ -568,6 +604,7 @@ function run(ms){
       displayedThrow=mode&&vision.throwRange!==undefined
         ?{mode,slot,yaw,pitch,frame:throwFrame(shown)}:null
       hud(shown,player,dt,tab,age,touch,vision,mode)
+      if(roomLink)roomLink.health.rendered(started,performance.now()-started)
     }
     if(state.intermission&&view.closingShot)view.drawClosingShot(INTERMISSION-state.intermission)
     if(state.finished){end();return}
@@ -750,5 +787,8 @@ window.addEventListener('storage',()=>{
   if(!playing&&!waiting){refreshWallets();syncLobby()}
 })
 window.addEventListener('online',()=>{
-  if(!playing&&!waiting)checkRoomWallet()
+  if(!playing&&!waiting){checkRoomWallet();if(centered)void refreshAccount()}
+})
+if(centered)window.addEventListener('focus',()=>{
+  if(!playing&&!waiting&&!checking&&!lobby.dialog)void refreshAccount()
 })

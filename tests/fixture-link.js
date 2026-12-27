@@ -1,6 +1,9 @@
 // Only included by fixture-page.mjs. Controlled-time rendering tests
 // inject frames and sample pixels without opening browser peer connections.
+import {PeerHealth} from '../src/referee.js'
+
 export class RoomLink{
+  health=new PeerHealth()
   constructor(config,events){this.config=config;this.events=events}
   connect(){
     const ws=this.ws=new WebSocket('ws://'+location.host+'/play')

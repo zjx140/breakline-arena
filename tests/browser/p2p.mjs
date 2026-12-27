@@ -39,7 +39,7 @@ await runPeers(count,async({pages,all,active,connected,summary,state,join,signal
   const start=Date.now()
   const old=await state(a)
   await a.close()
-  await all(p=>wait(p,()=>window.peerStatus().referee===5&&window.peerStatus().playing))
+  await all(p=>wait(p,id=>window.peerStatus().referee===id&&window.peerStatus().playing,old.standbys[0]))
   const elapsed=Date.now()-start
   await connected()
   const switched=await summary('referee migrated')
@@ -49,7 +49,8 @@ await runPeers(count,async({pages,all,active,connected,summary,state,join,signal
   console.log('Transfer ms',elapsed,'fully connected ms',Date.now()-start)
   await boot()
   await pause(2300)
-  await b.evaluate(()=>window.endRound([2400,1800]))
+  const promoted=active()[switched.findIndex(p=>p.owns)]
+  await promoted.evaluate(()=>window.endRound([2400,1800]))
   await all(p=>wait(p,()=>window.peerStatus().stage>0))
   const round=await summary('round 1')
   for(const r of round){
@@ -69,14 +70,14 @@ await runPeers(count,async({pages,all,active,connected,summary,state,join,signal
   assert.ok(next.every(p=>p.records.results[0].rounds.length===1))
   // Explicitly relinquish authority. The new host should preserve the
   // remaining peer's seat but immediately free the departing player's slot.
-  await b.keyboard.press('p')
-  await b.click('[data-action=home]')
-  await b.waitForSelector('#lobby:visible')
-  await b.close()
+  await promoted.keyboard.press('p')
+  await promoted.click('[data-action=home]')
+  await promoted.waitForSelector('#lobby:visible')
+  await promoted.close()
   const nextHost=active()[0]
   await all(p=>wait(p,()=>window.peerStatus().term===3&&window.peerStatus().playing))
   const second=await summary('voluntary migration')
-  assert.ok(second.every(p=>p.players[5][4]&&!p.players[5][5]))
+  assert.ok(second.every(p=>p.players[old.standbys[0]][4]&&!p.players[old.standbys[0]][5]))
   const owner=active()[second.findIndex(p=>p.owns)]??nextHost
   await owner.evaluate(()=>window.endRound([800,1900]))
   await all(p=>p.waitForSelector('#overlay[data-outcome]'))

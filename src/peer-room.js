@@ -2,6 +2,7 @@ import {Match,STEP,inputFor} from './match.js'
 import {getMap} from './maps.js'
 import {validLifts} from './lifts.js'
 import {RoomFeed} from './room-feed.js'
+import {validPlan} from './referee.js'
 import {RoundBook,quote,teamIncome} from './economy.js'
 import {REJOIN_SECONDS,TEAM_POINTS} from './rules.js'
 
@@ -36,6 +37,7 @@ export class PeerRoom{
     // A final kill can also produce the odd tick between two broadcasts.
     const extra=2*(frame.frame-prior.frame)-(frame.tick-prior.tick)
     if(extra!==0&&!(finished&&extra===1))return false
+    if(h.plan&&!validPlan(h.plan,frame.frame,h.members))return false
     if(finished){
       const last=h.reports.at(-1)
       if(frame.round!==frame.roundCount||frame.rounds.length!==frame.round||h.reports.length!==frame.round||
@@ -156,12 +158,28 @@ export class PeerRoom{
   // and timers. Send only the missing simulation fields for a handover.
   broadcast(now){
     const {sim,transport,feed}=this
+    // Freeze who earned this round before any late join or seat reuse.
+    // Only ephemeral game routes and already-applied purchases travel.
+    const report=sim.reports.at(-1)
+    if(report&&!report.payees){
+      report.payees=[]
+      for(const [route,{id}] of this.members){
+        const rows=this.books.get(route).receipts
+        const row=rows.at(-1)
+        if(!row||row.round!==report.round||row.absent)continue
+        // Rejoining a later round brings forward only outstanding purchases.
+        let start=rows.length-1
+        while(start>0&&rows[start-1].absent)start--
+        report.payees.push({route,id,orders:rows.slice(start).flatMap(r=>r.orders??[])})
+      }
+    }
     feed.capture(sim)
     const frame=feed.state
     const boundary=sim.finished||sim.intermission>0
     const h=frame.handover={
       members:Array.from(this.members,([key,m])=>[key,m.id,Math.max(0,m.until-now)])
     }
+    if(transport.standbys)h.plan=transport.standbys(h.members,frame.frame,now)
     // Stable loadouts and settled scorecards can dwarf the live packet in
     // a long series. Refresh them on changes, new links and skipped frames.
     const revision=[sim.round,...Array.from(this.books.values(),b=>b.revision)].join('/')

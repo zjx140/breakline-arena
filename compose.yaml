@@ -1,0 +1,31 @@
+name: breakline-center
+services:
+  center:
+    build: .
+    restart: unless-stopped
+    environment:
+      BREAKLINE_ORIGIN: "https://${GAME_DOMAIN:?Set GAME_DOMAIN in .env}"
+      BREAKLINE_TRUST_PROXY: "1"
+    volumes:
+      - accounts:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - center
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      GAME_DOMAIN: "${GAME_DOMAIN:?Set GAME_DOMAIN in .env}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy-config:/config
+volumes:
+  accounts:
+  certificates:
+  caddy-config:

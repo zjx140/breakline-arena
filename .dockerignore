@@ -1,0 +1,12 @@
+*
+!index.html
+!server.mjs
+!server/
+!server/*.mjs
+!src/
+!src/*.js
+!scripts/
+!scripts/backup-accounts.mjs
+!package.json
+!package-lock.json
+!Dockerfile

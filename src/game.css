@@ -117,7 +117,9 @@ td small{opacity:.7;font-size:10px;margin-left:6px}
 td .stand-in{color:#ffda86;opacity:1;white-space:nowrap}
 .rejoin-line{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 14px;background:#08172a;border-left:3px solid var(--ice);margin-bottom:16px}
 .rejoin-line strong{color:var(--ice)}
-#peerRole{margin-left:auto;color:var(--ice);font:600 14px/1.5 "Microsoft YaHei",sans-serif;letter-spacing:0;overflow-wrap:anywhere}
+#peerRole{margin-left:auto;min-width:0;max-width:72%;text-align:right;white-space:normal;color:var(--ice);font:600 clamp(11px,1.6vw,14px)/1.5 "Microsoft YaHei",sans-serif;letter-spacing:0;overflow-wrap:anywhere}
+#game:not([hidden]):has(#scores:not([hidden]))~#toast{visibility:hidden}
+@media(max-width:670px){#scores h2{flex-wrap:wrap;gap:5px 10px}#peerRole{max-width:100%;flex-basis:100%;text-align:left}}
 .rejoin-line span{color:#cfdfef;font-size:14px}
 #rejoinSeconds{color:var(--orange);font-size:20px;font-variant-numeric:tabular-nums}
 tr.self{color:#fff4ce;background:#ff834522}

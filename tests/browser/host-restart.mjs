@@ -11,8 +11,9 @@ await runPeers(3,async({pages,all,join,stop,boot,state,summary,connected,pause,w
   await wait(c,t=>window.peerStatus().tick>t+40,first.tick)
   await a.evaluate(()=>window.addEventListener('pagehide',e=>e.stopImmediatePropagation(),{capture:true}))
   const time=Date.now()
+  const successor=(await state(a)).standbys[0]
   await a.close()
-  await all(p=>wait(p,()=>window.peerStatus().referee===5&&window.peerStatus().playing))
+  await all(p=>wait(p,id=>window.peerStatus().referee===id&&window.peerStatus().playing,successor))
   const elapsed=Date.now()-time
   const resumed=await summary('crash')
   assert.ok(resumed.every(r=>r.game===start[0].game&&r.players[0][5]>0&&r.term===2))
@@ -22,7 +23,7 @@ await runPeers(3,async({pages,all,join,stop,boot,state,summary,connected,pause,w
   const again=await join(0,context)
   await connected()
   const next=await summary('former leader is a normal peer')
-  assert.ok(next.every(r=>r.referee===5&&r.game===start[0].game))
+  assert.ok(next.every(r=>r.referee===successor&&r.game===start[0].game))
   assert.equal((await state(again)).owns,false)
   await again.close()
   await wait(b,()=>window.peerStatus().players[0][5]>0)

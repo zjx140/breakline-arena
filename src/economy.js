@@ -111,17 +111,19 @@ export class RoundBook{
       this.revision++
       return this.respawn(change)
     }
+    const approval=this.pending?.approval
     const desired=validateGear(this.pending?.gear??change??initial)
     this.pending=null
     this.current.budget=!!this.wallet&&quote(desired).total>this.wallet.balance
-    return this.buy(this.current.budget?budgetGear:desired,false,'entry')
+    return this.buy(this.current.budget?budgetGear:desired,false,'entry',approval)
   }
-  buy(gear,discount,kind){
+  buy(gear,discount,kind,approval){
     const bill=quote(gear,this.owned,discount)
     if(this.wallet&&bill.total>this.wallet.balance)return null
     if(bill.total){
       if(this.wallet)post(this.wallet,kind,-bill.total,this.current.round)
       this.current.purchases.push({kind,cost:bill.total})
+      if(!this.wallet)(this.current.orders??=[]).push({kind,gear:bill.gear,...(approval?{approval}:{})})
       this.current.spent+=bill.total
       this.current.saved+=bill.saved
       this.owned.push(...bill.items.filter(item=>item.cost).map(item=>item.id))
@@ -136,6 +138,7 @@ export class RoundBook{
     if(expected!==undefined&&expected!==bill.total)return {error:'价格已更新，请重新确认'}
     if(this.wallet&&bill.total>this.wallet.balance)return {error:'金币不足，请调整配装'}
     this.pending={gear:bill.gear,discount}
+    if(!this.wallet&&raw?.approval)this.pending.approval=raw.approval
     this.revision++
     return {gear:bill.gear,cost:bill.total}
   }
@@ -143,7 +146,7 @@ export class RoundBook{
     const next=this.pending??(change&&{gear:change,discount:false})
     this.pending=null
     if(!next)return this.selected
-    return this.buy(next.gear,next.discount,next.discount?'discount':'change')??this.selected
+    return this.buy(next.gear,next.discount,next.discount?'discount':'change',next.approval)??this.selected
   }
   settle(round,earned,final=false){
     const row=this.current

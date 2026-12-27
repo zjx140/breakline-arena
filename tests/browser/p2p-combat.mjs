@@ -162,15 +162,19 @@ async function exercise(ctx,name,params){
   const closed=Date.now()
   await all(p=>wait(p,()=>window.peerStatus().term===2&&window.peerStatus().playing))
   const resumed=await summary('promoted')
-  assert.ok(resumed.every(s=>s.game===game&&s.referee===5&&s.term===2&&s.players[0][5]>0&&s.players[0][1]===start[0].players[0][1]))
-  assert.ok(resumed[0].owns)
+  const ownerIndex=resumed.findIndex(s=>s.owns),successor=resumed[ownerIndex].id
+  const host=active()[ownerIndex]
+  assert.ok(resumed.every(s=>s.game===game&&s.referee===successor&&s.term===2&&s.players[0][5]>0&&s.players[0][1]===start[0].players[0][1]))
   if(params.noSignal)await boot()
   await d.keyboard.up('KeyD')
   await d.keyboard.up('Space')
   await all(p=>wait(p,()=>window.audit.frames.filter(f=>f.term===2).length>=20))
   const logs=await all(p=>p.evaluate(()=>window.result()))
   const old=logs.map(l=>l.last[1]),fresh=old.reduce((a,b)=>a.tick>b.tick?a:b)
-  const restore=logs[0].resume
+  const restore=logs[ownerIndex].resume
+  const firstBackup=fresh.handover.plan.ids[0]
+  assert.equal(successor,fresh.handover.members.find(m=>m[0]===firstBackup)[1])
+  assert.equal(logs.filter(row=>row.resume).length,1)
   const elapsed=Math.round(Math.max(...logs.map(l=>l.frames.find(f=>f.term===2).at))-fail.at)
   if(params.silent)assert.ok(elapsed>=4400)
   const oldTicks=old.map(f=>f.tick)
@@ -205,12 +209,12 @@ async function exercise(ctx,name,params){
   await configure(returning,0)
   await connected()
   const recovered=await summary('rejoined')
-  assert.ok(recovered.every(s=>s.game===game&&s.referee===5&&s.term===2&&s.players[0][1]===start[0].players[0][1]))
+  assert.ok(recovered.every(s=>s.game===game&&s.referee===successor&&s.term===2&&s.players[0][1]===start[0].players[0][1]))
   if(params.phase!=='edge'){
     if(params.change)await all(p=>wait(p,()=>window.combatState().players[6].armorTier===5))
     await all(p=>wait(p,()=>window.audit.frames.filter(f=>f.term===2).length>=28))
     assert.ok((await all(state)).every(s=>s.records===null))
-    await b.evaluate(()=>window.expire())
+    await host.evaluate(()=>window.expire())
   }
   await all(p=>wait(p,()=>window.peerStatus().records?.results[0].rounds.length===1))
   const r1=await all(state)
@@ -221,11 +225,11 @@ async function exercise(ctx,name,params){
     assert.ok(!forbidden.test(JSON.stringify(r.records)))
   }
   await all(p=>wait(p,()=>window.peerStatus().round===2))
-  const next=await prepare(b,false)
+  const next=await prepare(host,false)
   await click(returning)
   await all(p=>wait(p,x=>window.combatState().score[1]<x,next.score[1]))
   await pause(1200)
-  await b.evaluate(()=>window.expire())
+  await host.evaluate(()=>window.expire())
   await all(p=>p.waitForSelector('#overlay[data-outcome]',{timeout:8500})).catch(async err=>{
     console.log('Final screens',JSON.stringify(await all(p=>p.evaluate(()=>{
       const {playing,waiting,paused,tick,term,referee,stage,round,history,status,records}=window.peerStatus()

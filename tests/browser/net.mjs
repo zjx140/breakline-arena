@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import assert from 'node:assert/strict'
-const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:55173},windowsHide:true})
+const server=spawn(process.execPath,['tests/signal-host.mjs'],{env:{...process.env,PORT:55173},windowsHide:true})
 server.stderr.pipe(process.stderr)
 await once(server.stdout,'data')
 const b=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
