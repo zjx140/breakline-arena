@@ -24,9 +24,17 @@ export class RoomLink{
     this.mesh=new PeerMesh(config,{
       role:()=>({leader:this.leader,term:this.term}),
       live:()=>this.active,
+      stable:()=>{
+        if(!this.active||this.rejoining||this.election||!this.latest||!this.mesh.roster.has(this.leader))return false
+        // A reserved seat has an AI stand-in and no peer to negotiate
+        // with. Its owner will change the directory epoch on returning.
+        const online=this.latest.handover.members.filter(([,,held])=>!held)
+        return online.length===this.mesh.roster.size&&online.every(([id])=>this.mesh.roster.has(id))
+      },
       welcome:m=>this.welcome(m),
       peers:m=>this.peers(m),
       open:id=>this.open(id),
+      resync:id=>this.room?.resync(id),
       message:(id,m)=>this.message(id,m),
       lost:id=>this.lost(id),
       error:reason=>this.fail(reason)
@@ -69,9 +77,23 @@ export class RoomLink{
   }
   welcome(m){
     this.id=m.id
-    if(m.approvalKey)this.approvalKey=m.approvalKey
+    if(m.paid?.length)this.paid=m.paid
     if(m.nickname)this.config.name=m.nickname
     if(this.latest||this.room){
+      // A referee that lost its connection may be last to learn about
+      // a completed election. Its local copy marked the new leader as
+      // disconnected, so explicitly retire it before accepting new frames.
+      if(this.room&&m.term>this.term&&m.leader!==this.id){
+        this.interrupt()
+        clearInterval(this.running)
+        this.room.dispose()
+        this.room=null
+        this.rejoining=true
+        this.wokeAt=now()
+        this.hint=null
+        this.term=m.term
+        this.leader=m.leader
+      }
       if(this.room){
         this.mesh.declare(this.term)
         if(this.backups.plan)this.publish(this.backups.plan)
@@ -305,7 +327,7 @@ export class RoomLink{
       this.reported=h.reports.length
     }
     const standbys=validPlan(h.plan)?h.plan.ids.map(key=>h.members.find(m=>m[0]===key&&!m[2])?.[1]).filter(Number.isInteger):[]
-    this.events.receive({...world,gameId:this.mesh.game,reports:h.reports,journal,standbys,
+    this.events.receive({...world,gameId:this.mesh.game,reports:h.reports,journal,standbys,paid:this.paid,
       referee:h.members.find(m=>m[0]===this.leader)?.[1]})
     if(world.finished&&!this.closed)this.stop()
   }
@@ -324,7 +346,8 @@ export class RoomLink{
     this.running=setInterval(()=>{
       const room=this.room
       if(!room||room.sim.finished||this.closed)return
-      const time=now(),steps=clock.advance((time-prior)/1000)
+      const time=now()
+      const steps=clock.advance((time-prior)/1000)
       prior=time
       for(let i=0;i<steps;i++){
         room.tick(time)
@@ -487,7 +510,8 @@ export class RoomLink{
     if(this.closed)return
     const time=now()
     if(this.timer&&this.active&&this.latest&&time>=this.health.next)this.survey(time)
-    if(!this.played&&time-this.started>15000)return this.fail('直连超时，请确认在同一局域网且设备允许互访')
+    if(!this.played&&time-this.started>18000)return this.fail(this.id?
+      '无法与判定玩家直连。请双方尝试支持 UDP 或 IPv6 的网络，本战局不使用中转。':'中心服务连接超时，请检查网络后重试')
     if(!this.room&&this.active&&time-this.lastFrame>5000){
       const old=this.mesh.links.get(this.leader)
       if(old)this.mesh.remove(this.leader,old.key)
@@ -495,7 +519,7 @@ export class RoomLink{
     }
     if(!this.deadline||this.room)return
     const left=Math.ceil((this.deadline-time)/1000)
-    if(left<=0)return this.fail('直连未恢复，已返回大厅')
+    if(left<=0)return this.fail('连接未恢复，已返回大厅')
     if(this.played)this.events.countdown(left)
     if(this.mesh.suspended)return
     if(this.terminal&&(!this.mesh.has(this.leader)||this.departed.has(this.leader)||this.vacant))
@@ -535,7 +559,7 @@ export class RoomLink{
     clearInterval(this.timer)
     clearInterval(this.running)
     if(quit)for(const key of this.mesh.links.keys())this.mesh.send(key,{type:'left'})
-    this.mesh.close(this.latest?.finished&&this.room?'done':quit||!this.played?'exit':null)
+    this.mesh.close(this.latest?.finished&&this.room?'done':quit||!this.played?'exit':null,!!this.latest?.finished)
     this.room?.dispose()
     this.room=this.latest=null
     this.election=null

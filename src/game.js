@@ -2,7 +2,7 @@ import {Match,MatchClock,STEP,clamp} from './match.js'
 import {current,validateGear,gearList,hasSlot,firstSlot,EMPTY_SLOT} from './gear.js'
 import {nearby} from './supplies.js'
 import {settings as s,$,toast,enableAudio,fx,syncMusic,updateMatchAudio,playImpact,resultCue} from './settings.js'
-import {lobby,initMenu,closeDialog,back,modal,armory,pauseMenu,finish,syncLobby,refreshOffer,lowFunds,checkRoomWallet,accountDialog} from './menu.js'
+import {lobby,initMenu,closeDialog,back,modal,armory,pauseMenu,finish,syncLobby,refreshOffer,lowFunds,checkRoomWallet,accountDialog,matchPresence} from './menu.js'
 import {View} from './view.js'
 import {KILL_SHOT_SECONDS} from './kill-camera.js'
 import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
@@ -22,8 +22,7 @@ import {EXPLOSION_SECONDS,fadeExplosions} from './utility.js'
 import {playerId,settleFrame,lobbyWallet,refreshWallets,soloBook} from './wallet.js'
 import {budgetGear,quote} from './economy.js'
 import {gold,roundMoney} from './economy-ui.js'
-import {centered,cloud,accountStatus,refreshAccount,enqueueReceipt} from './account-client.js'
-import {approveGear} from './account-proof.js'
+import {centered,cloud,api,accountStatus,refreshAccount,enqueueReceipt} from './account-client.js'
 
 const canvas=$('world')
 let view,sim,socket,state,me,myId,life,inventoryVersion,frame,last=0,simAt=0,simClock,age=0,sendTimer=0,roomLink
@@ -157,6 +156,7 @@ function leave(){
   cancelAnimationFrame(frame)
   roomLink?.stop(true)
   roomLink=null
+  matchPresence(false)
   unlock();clearInput();closeDialog()
   timeline.reset()
   sim=state=me=null
@@ -179,7 +179,10 @@ async function equip(gear,cost,callback){
   waitingOrder={order,callback}
   if(centered&&cost){
     const link=roomLink
-    try{request.approval=await approveGear(link,next,request.round,cost,shopContext().discount)}
+    try{
+      request.approval=await api('gear-approval',{game:link.mesh.game,gear:next,round:request.round,
+        cost,discount:!!shopContext().discount},link.config.account)
+    }
     catch(e){
       if(waitingOrder?.order===request.order){waitingOrder=null;callback({error:e.message})}
       return
@@ -217,27 +220,27 @@ function liftControl(mode,index){
   return true
 }
 let checking=false
-async function authorize(replay,cheap){
+async function authorize(replay,cheap,target){
   const previous=cloud.user?.id
   checking=true
   $('start').disabled=true
   try{await refreshAccount();await checkRoomWallet()}
   finally{checking=false;$('start').disabled=false}
   if(!lobby.mode||playing||waiting||lobby.dialog)return
-  if(!cloud.user)return accountDialog(()=>start(replay,cheap))
+  if(!cloud.user)return accountDialog(()=>start(replay,{cheap,target}))
   if(previous&&previous!==cloud.user.id)return toast('账号已切换，请重新确认配装')
   if(cloud.error||cloud.pending)return toast(accountStatus())
-  start(replay,cheap,true)
+  start(replay,{cheap,target,authorized:true})
 }
-function start(replay,cheap=false,authorized=false){
+function start(replay,{cheap=false,authorized=false,target}={}){
   if(playing||waiting||checking)return
-  if(lobby.mode&&centered&&!authorized)return authorize(replay,cheap)
+  if(lobby.mode&&centered&&!authorized)return authorize(replay,cheap,target)
   refreshWallets()
   const bank=lobbyWallet(lobby.mode)
   const bill=quote(cheap?budgetGear:s)
-  const returning=!replay&&$('start').hasAttribute('data-returning')
+  const returning=!replay&&target?.intent!=='create'&&$('start').hasAttribute('data-returning')
   if((!lobby.mode||centered&&!returning)&&!cheap&&bank.balance<bill.total)
-    return lowFunds(bill.total,bank.balance,()=>{closeDialog();start(replay,true)})
+    return lowFunds(bill.total,bank.balance,()=>{closeDialog();start(replay,{cheap:true,target})})
   $('toast').hidden=true
   if(lobby.mode&&location.protocol==='file:'){
     modal('lan-help','从中心服务器进入联机',
@@ -267,12 +270,12 @@ function start(replay,cheap=false,authorized=false){
     mapId:getMap(replay?.mapId??s.mapId).id,bonusRule:replay?.bonusRule??s.bonusRule,roundCount:replay?.roundCount??s.roundCount}
   if(lobby.mode){
     waiting=true
-    modal('joining','正在建立 P2P 直连','<p>局域网　·　#'+lobby.room+'</p><button class="plain" data-action="close">取消</button>',{close:leave})
+    modal('joining','正在建立 P2P 直连','<p>房间 #'+lobby.room+' · 正在与判定玩家协商连接，最多等待 18 秒。</p><button class="plain" data-action="close">取消</button>',{close:leave})
     const account=cloud.user?.id
-    roomLink=new RoomLink({...(centered?{account}:{playerKey:playerId()}),...config,returning,affordable:bill.total<=bank.balance},{
+    roomLink=new RoomLink({...(centered?{account,listed:s.listed===true,...target}:{playerKey:playerId()}),...config,returning,affordable:bill.total<=bank.balance},{
       socket:ws=>{socket=ws},
       settle:centered?result=>enqueueReceipt(account,result):undefined,
-      receive:data=>receiveRoom(data,replay),
+      receive:data=>receiveRoom(data,replay,target),
       interrupted:reconnecting,
       countdown:seconds=>{$('rejoinSeconds').textContent=seconds},
       closed:reason=>{leave();toast(reason)}
@@ -310,7 +313,7 @@ function reconnecting(){
     '<p>请保持页面开启。若所有玩家都关闭了游戏，未结算进度将无法恢复。</p>'+
     '<button class="plain" data-action="home">退出对局</button>',{home:leave},false,false)
 }
-function receiveRoom(data,replay){
+function receiveRoom(data,replay,target){
   if(data.type==='ready'){
     myId=data.id
     roomLink.resumed=data.resumed
@@ -318,7 +321,7 @@ function receiveRoom(data,replay){
   }
   if(data.type==='funds'){
     leave()
-    lowFunds(data.cost,data.book?.balance??lobbyWallet(true).balance,()=>{closeDialog();start(replay,true)})
+    lowFunds(data.cost,data.book?.balance??lobbyWallet(true).balance,()=>{closeDialog();start(replay,{cheap:true,target})})
     return
   }
   if(data.type==='gearResult'){
@@ -355,7 +358,7 @@ function receiveRoom(data,replay){
   if(waiting&&!begin())return
   sync()
   if(data.finished)return end()
-  if(rejoined)toast(data.referee===myId?'已接管战局 · 比赛继续':'直连已恢复 · 继续原队伍的对战')
+  if(rejoined)toast(data.referee===myId?'已接管战局 · 比赛继续':'已恢复连接 · 继续原队伍的对战')
   else if(lastState&&!paused){
     for(const p of data.players){
       const old=lastState.players[p.id]
@@ -376,6 +379,7 @@ function begin(){
   }
   waiting=false;playing=true;paused=false
   closeDialog()
+  matchPresence(!!lobby.mode)
   $('backdrop').hidden=$('lobby').hidden=true
   syncMusic()
   $('game').hidden=false
@@ -514,6 +518,7 @@ function end(){
   syncHearing()
   roomLink?.stop()
   roomLink=null
+  matchPresence(false)
   // Hold the last frame long enough for a final elimination to play out.
   // Only the presentation clock runs; match points and timers are final.
   const newest=Math.max(...state.players.filter(p=>p.hp<=0).map(p=>p.spawnIn))
@@ -782,7 +787,9 @@ pad($('refillAction'),()=>interact('refill'))
 $('touchPause').onclick=()=>pause()
 $('respawnShop').onclick=()=>{if(me?.hp<=0)pause(true)}
 refreshWallets()
-initMenu({start,leave,equip,resume,shopContext,holdShop,resize:()=>view?.resize(s),rule:()=>state?.bonusRule??s.bonusRule})
+initMenu({start,leave,equip,resume,shopContext,holdShop,transport:()=>roomLink?.mesh?.transport??'局域网',
+  traffic:()=>roomLink?.mesh?.bytes,
+  resize:()=>view?.resize(s),rule:()=>state?.bonusRule??s.bonusRule})
 window.addEventListener('storage',()=>{
   if(!playing&&!waiting){refreshWallets();syncLobby()}
 })

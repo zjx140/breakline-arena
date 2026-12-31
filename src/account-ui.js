@@ -28,7 +28,7 @@ export function showAccount({modal,close,guest,wallet,career,afterLogin},mode=cl
       input('username','用户名','maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="3–24 个字符"')+
       (create?input('nickname','对局昵称','maxlength="12" autocomplete="nickname" placeholder="其他玩家看到的名字"'):'')+
       password('password','密码',create)+(create?note+password('confirm','再次输入密码',true):'')
-    submit=create?'注册并登录':afterLogin?'登录并进入房间':'登录'
+    submit=create?'注册并登录':afterLogin?'登录并继续':'登录'
   }else if(mode==='password'){
     title='修改密码'
     body=password('current','当前密码')+password('password','新密码',true)+note+password('confirm','再次输入新密码',true)+

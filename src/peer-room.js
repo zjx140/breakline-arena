@@ -183,7 +183,7 @@ export class PeerRoom{
     // Stable loadouts and settled scorecards can dwarf the live packet in
     // a long series. Refresh them on changes, new links and skipped frames.
     const revision=[sim.round,...Array.from(this.books.values(),b=>b.revision)].join('/')
-    if(this.revision!==revision||sim.finished||[...this.cursors.values()].some(c=>c.frame!==frame.frame-1)){
+    if(this.revision!==revision||sim.finished||frame.frame%60===0||[...this.cursors.values()].some(c=>c.frame!==frame.frame-1)){
       this.revision=revision
       h.books=Array.from(this.books,([key,b])=>[key,{...b.snapshot(),pending:b.pending}])
       h.reports=sim.reports
@@ -199,6 +199,10 @@ export class PeerRoom{
       const value=feed.packet(cursor,transport.buffered(key))
       if(value)transport.deliver(key,value)
     }
+  }
+  resync(key){
+    const cursor=this.cursors.get(key)
+    if(cursor)cursor.frame=0
   }
   dispose(){
     this.cursors.clear()

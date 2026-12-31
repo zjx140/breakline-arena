@@ -1,0 +1,34 @@
+name: breakline-wan-qa
+x-browser: &browser
+  image: breakline-wan-client
+  build: .
+  shm_size: 256m
+  security_opt:
+    - no-new-privileges:true
+services:
+  first:
+    <<: *browser
+    networks: [first]
+    healthcheck:
+      test: ["CMD","test","-f","/tmp/ready"]
+      interval: 2s
+      retries: 60
+    environment:
+      URL: "${QA_URL:?set QA_URL to the HTTPS test deployment}"
+      CODE: "${QA_CODE:?set QA_CODE to an unused 8 character room}"
+      ROLE: first
+      ROUNDS: "${QA_ROUNDS:-1}"
+  second:
+    <<: *browser
+    networks: [second]
+    depends_on:
+      first:
+        condition: service_healthy
+    environment:
+      URL: "${QA_URL:?set QA_URL to the HTTPS test deployment}"
+      CODE: "${QA_CODE:?set QA_CODE to an unused 8 character room}"
+      ROLE: second
+      ROUNDS: "${QA_ROUNDS:-1}"
+networks:
+  first:
+  second:

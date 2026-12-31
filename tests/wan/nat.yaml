@@ -1,0 +1,85 @@
+# Test-only topology. Only the two simulated routers and their LAN network
+# namespaces can change routes. No host networking, port publishing or mounts.
+name: breakline-nat-qa
+x-route: &route
+  image: breakline-qa-router
+  cap_add: [NET_ADMIN]
+  security_opt: [no-new-privileges:true]
+x-router: &router
+  <<: *route
+  sysctls:
+    net.ipv4.ip_forward: "1"
+  command:
+    - sh
+    - -ec
+    - |
+      iptables -P FORWARD DROP
+      # Drop unsolicited probes at the edge. An ICMP port-unreachable
+      # reply would reserve the port in conntrack before the local ICE
+      # check opens its mapping.
+      iptables -A INPUT -p udp -s 192.0.2.0/24 -d "$$OUTSIDE" -j DROP
+      iptables -A FORWARD -s "$$LAN" -d 192.0.2.0/24 -p udp -j ACCEPT
+      iptables -A FORWARD -d "$$LAN" -s 192.0.2.0/24 -p udp -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+      iptables -t nat -A POSTROUTING -p udp -s "$$LAN" -d 192.0.2.0/24 -j SNAT --to-source "$$OUTSIDE"
+      exec sleep 1800
+x-browser: &browser
+  image: breakline-wan-client
+  shm_size: 256m
+  security_opt: [no-new-privileges:true]
+x-config: &config
+  URL: "${QA_URL:?set QA_URL}"
+  CODE: "${QA_CODE:?set QA_CODE}"
+  ROUNDS: "${QA_ROUNDS:-1}"
+  TEST_NAT: "1"
+services:
+  discover:
+    image: coturn/coturn:alpine
+    entrypoint: ["turnserver"]
+    command: ["-n","--stun-only","--no-tls","--no-tcp","--pidfile=/var/tmp/turnserver.pid","--listening-ip=192.0.2.53","--log-file=stdout"]
+    networks:
+      transit: {ipv4_address: 192.0.2.53}
+  router-a:
+    <<: *router
+    environment: {LAN: "10.238.11.0/24", OUTSIDE: "192.0.2.11"}
+    networks:
+      first: {ipv4_address: 10.238.11.10}
+      transit: {ipv4_address: 192.0.2.11}
+  router-b:
+    <<: *router
+    environment: {LAN: "10.238.12.0/24", OUTSIDE: "192.0.2.12"}
+    networks:
+      second: {ipv4_address: 10.238.12.10}
+      transit: {ipv4_address: 192.0.2.12}
+  lan-a:
+    <<: *route
+    command: ["sh","-ec","ip route replace 192.0.2.0/24 via 10.238.11.10 && exec sleep 1800"]
+    networks: [first]
+  lan-b:
+    <<: *route
+    command: ["sh","-ec","ip route replace 192.0.2.0/24 via 10.238.12.10 && exec sleep 1800"]
+    networks: [second]
+  first:
+    <<: *browser
+    network_mode: service:lan-a
+    depends_on: [router-a,discover,lan-a]
+    environment: {<<: *config, ROLE: first}
+    healthcheck:
+      test: ["CMD","test","-f","/tmp/ready"]
+      interval: 2s
+      retries: 60
+  second:
+    <<: *browser
+    network_mode: service:lan-b
+    depends_on:
+      router-b: {condition: service_started}
+      lan-b: {condition: service_started}
+      first: {condition: service_healthy}
+    environment: {<<: *config, ROLE: second}
+networks:
+  first:
+    ipam: {config: [{subnet: 10.238.11.0/24}]}
+  second:
+    ipam: {config: [{subnet: 10.238.12.0/24}]}
+  transit:
+    internal: true
+    ipam: {config: [{subnet: 192.0.2.0/24}]}

@@ -1,12 +1,11 @@
 import {createHmac,timingSafeEqual} from 'node:crypto'
-import {approvalText} from '../src/account-proof.js'
 import {getMap} from '../src/maps.js'
 import {quote,teamIncome} from '../src/economy.js'
 import {validateGear,nameOf} from '../src/gear.js'
 import {TEAM_POINTS,bonusSettings} from '../src/rules.js'
 import {MAX_ROUNDS,ROUND_SECONDS} from '../src/rounds.js'
 import {applyReceipt,finalResult} from '../src/settlement.js'
-import {requireValue as check,token,digest} from './accounts.mjs'
+import {requireValue as check,token,digest,atomic} from './accounts.mjs'
 
 const validId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id)
 const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max
@@ -24,31 +23,36 @@ function rules({mapId='harbor',roundCount=1,difficulty=1,bonusRule}={}){
 export function grants(store){
   return {
     register(ws,room,id,hello){
-      const user=store.user(ws.account.id)
-      return store.transaction(()=>{
-        const match=store.get('SELECT * FROM matches WHERE id=?',room.game)
-        const prior=store.get('SELECT * FROM participants WHERE game=? AND user_id=?',room.game,user.id)
-        if(hello.game&&!room.peers.size)
+      return atomic(store,function*(){
+        const user=yield store.user(ws.account.id)
+        const match=yield store.get('SELECT * FROM matches WHERE id=?',room.game)
+        const prior=yield store.get('SELECT * FROM participants WHERE game=? AND user_id=?',room.game,user.id)
+        if(hello.game)
           check(match&&match.room===digest(room.code)&&prior?.route===id,'原场对战已失效',403)
         if(!match){
-          check(!store.get('SELECT 1 FROM round_scores WHERE game=?',room.game),'本场对战已结束',409)
-          store.run('INSERT INTO matches VALUES (?,?,?,?,?)',room.game,digest(room.code),id,Date.now(),digest(json(rules(hello.rules))))
+          check(!(yield store.get('SELECT 1 FROM round_scores WHERE game=?',room.game)),'本场对战已结束',409)
+          const header=rules(hello.rules)
+          yield store.run('INSERT INTO matches VALUES (?,?,?,?,?)',room.game,digest(room.code),id,Date.now(),digest(json(header)))
+          yield store.run('INSERT INTO listings VALUES (?,?,?,?)',room.game,header.mapId,header.roundCount,Number(hello.listed===true))
         }
+        // A follower can be first to reconnect after a center restart.
+        // Never republish a private match with that player's preferences.
+        room.details??=yield store.get('SELECT map_id AS "mapId", rounds, listed FROM listings WHERE game=?',room.game)
         if(prior){
           // After an offline takeover, a spectator of the election can
           // reconnect to the directory before the actual new referee.
           if(hello.game&&room.leader===id&&hello.leader===id&&room.term>1)
-            store.run('UPDATE matches SET leader=? WHERE id=?',id,room.game)
-          return {nickname:prior.nickname,approvalKey:prior.approval_key}
+            yield store.run('UPDATE matches SET leader=? WHERE id=?',id,room.game)
+          return {nickname:prior.nickname,paid:hello.game?undefined:yield store.paidRounds(user.id,room.game)}
         }
         const kit=validateGear(hello.kit),key=token()
         check(quote(kit).total<=user.balance,'金币不足，请先调整配装',409)
-        store.run('INSERT INTO participants VALUES (?,?,?,?,?,?)',room.game,user.id,id,user.nickname,digest(json(kit)),key)
-        return {nickname:user.nickname,approvalKey:key}
+        yield store.run('INSERT INTO participants VALUES (?,?,?,?,?,?)',room.game,user.id,id,user.nickname,digest(json(kit)),key)
+        return {nickname:user.nickname}
       })
     },
     lead(room){
-      store.run('UPDATE matches SET leader=? WHERE id=?',room.leader,room.game)
+      return store.run('UPDATE matches SET leader=? WHERE id=?',room.leader,room.game)
     }
   }
 }
@@ -90,6 +94,25 @@ function normalize(data){
   return {game,header,parties,result:{round,score,duration,winner,players:roster,income:teamIncome(score)}}
 }
 
+function approvalText(game,route,gear,round,cost,discount){
+  return JSON.stringify([game,route,validateGear(gear),round,cost,discount])
+}
+
+// Only the authenticated account can authorize its own purchase. Neither
+// the peer, the browser nor the inter-instance bus receives the signing key.
+export async function approveGear(store,user,{game,gear,round,cost,discount},isOnline){
+  check(validId(game)&&gear&&typeof gear==='object'&&integer(round,1,MAX_ROUNDS)&&
+    integer(cost,1,1000000)&&typeof discount==='boolean','换装参数有误')
+  const seat=await store.get(`SELECT p.route,p.approval_key,l.rounds FROM participants p
+    JOIN listings l ON p.game=l.game WHERE p.game=? AND p.user_id=?`,game,user.id)
+  check(seat&&round<=seat.rounds,'当前账号未参加这场对战',403)
+  const present=store.onlineRoutes?(await store.onlineRoutes(game)).has(seat.route):isOnline?.(game,seat.route)
+  check(present,'请先恢复战局连接再换装',409)
+  const message=approvalText(game,seat.route,gear,round,cost,discount)
+  const mac=createHmac('sha256',seat.approval_key).update(message).digest('hex')
+  return {round,cost,discount,mac}
+}
+
 function verifyOrder(game,grant,order,round,bill){
   if(order.kind==='entry'&&digest(json(bill.gear))===grant.kit)return
   const a=order.approval
@@ -124,17 +147,18 @@ function totals(rounds){
     return row
   })
 }
-function pay(store,game,header,rounds,party,grant,fingerprint,now){
+function* pay(store,game,header,rounds,party,grant,fingerprint,now){
   const result=rounds.at(-1),uid=grant.user_id
-  const earlier=store.all('SELECT report FROM results WHERE user_id=? AND game=? ORDER BY round',uid,game)
+  const earlier=(yield store.all('SELECT report FROM results WHERE user_id=? AND game=? ORDER BY round',uid,game))
     .map(v=>JSON.parse(v.report))
   const me=party.id,team=Number(me>=5),n=result.round
   const {purchases,spent,saved,owned}=price(party.orders,grant,game,earlier.at(-1),n)
-  const user=store.user(uid)
+  const user=yield store.user(uid)
   check(spent<=user.balance,'账户余额不足，请核对流水',409)
   const row={round:n,purchases,spent,saved,earned:result.income[team]}
-  const {wallet,receipt}=applyReceipt({balance:user.balance},row,result.score,team,
-    e=>store.entry(uid,game,n,{...e,mapId:header.mapId},now))
+  const entries=[]
+  const {wallet,receipt}=applyReceipt({balance:user.balance},row,result.score,team,e=>entries.push(e))
+  for(const e of entries)yield store.entry(uid,game,n,{...e,mapId:header.mapId},now)
   const record={...header,owned,round:{...result,me,team,date:now,money:receipt}}
   if(n===header.roundCount){
     const state={rounds,score:result.score,players:totals(rounds)}
@@ -143,9 +167,9 @@ function pay(store,game,header,rounds,party,grant,fingerprint,now){
     for(const k of ['earned','spent','aid','saved'])money[k]=all.reduce((s,r)=>s+r[k],0)
     record.total={...finalResult(state,{team}),me,team,date:now,money}
   }
-  store.run('INSERT INTO results(user_id,game,round,fingerprint,report) VALUES (?,?,?,?,?)',
+  yield store.run('INSERT INTO results(user_id,game,round,fingerprint,report) VALUES (?,?,?,?,?)',
     uid,game,n,fingerprint,json(record))
-  store.run('UPDATE accounts SET balance=?,revision=revision+1 WHERE id=?',wallet.balance,uid)
+  yield store.run('UPDATE accounts SET balance=?,revision=revision+1 WHERE id=?',wallet.balance,uid)
 }
 
 // All seats are credited by one transaction, including a reserved seat
@@ -154,20 +178,20 @@ export function settle(store,user,input,now=Date.now(),isOnline=()=>true){
   const {game,header,parties,result}=normalize(input)
   const n=result.round
   const fingerprint=digest(json({game,header,parties,result}))
-  return store.transaction(()=>{
-    const existing=store.get('SELECT fingerprint FROM results WHERE user_id=? AND game=? AND round=?',user.id,game,n)
+  return atomic(store,function*(){
+    const existing=yield store.get('SELECT fingerprint FROM results WHERE user_id=? AND game=? AND round=?',user.id,game,n)
     if(existing){
       check(existing.fingerprint===fingerprint,'本局已按另一份结果结算',409)
       return {duplicate:true}
     }
-    const match=store.get('SELECT * FROM matches WHERE id=?',game)
+    const match=yield store.get('SELECT * FROM matches WHERE id=?',game)
     check(match&&match.created>now-credentialAge,'本场入场记录无效或已过期',403)
     check(digest(json(header))===match.rules,'结算规则与开局设置不符',409)
-    const participants=store.all('SELECT * FROM participants WHERE game=?',game)
+    const participants=yield store.all('SELECT * FROM participants WHERE game=?',game)
     const grants=parties.map(p=>participants.find(g=>g.route===p.route))
     const reporter=grants.find(g=>g?.user_id===user.id)
     check(reporter&&grants.every(Boolean),'当前账号未参加这场对战',403)
-    const previous=store.all('SELECT summary FROM round_scores WHERE game=? ORDER BY round',game).map(v=>JSON.parse(v.summary))
+    const previous=(yield store.all('SELECT summary FROM round_scores WHERE game=? ORDER BY round',game)).map(v=>JSON.parse(v.summary))
     if(previous.length<n-1)return {pending:true}
     check(previous.length===n-1&&(!previous.length||json(previous[0].header)===json(header)),'已有结算或场次不匹配',409)
     for(const [i,grant] of grants.entries())
@@ -176,22 +200,27 @@ export function settle(store,user,input,now=Date.now(),isOnline=()=>true){
     // identical reports can finish an interrupted handover, even if the
     // directory went offline before the election.
     if(match.leader!==reporter.route){
-      store.run('INSERT OR IGNORE INTO votes VALUES (?,?,?,?)',game,n,reporter.route,fingerprint)
-      const agrees=store.get('SELECT COUNT(*) AS count FROM votes WHERE game=? AND round=? AND fingerprint=?',game,n,fingerprint)
+      yield store.run('INSERT INTO votes VALUES (?,?,?,?) ON CONFLICT DO NOTHING',game,n,reporter.route,fingerprint)
+      const agrees=yield store.get('SELECT COUNT(*) AS count FROM votes WHERE game=? AND round=? AND fingerprint=?',game,n,fingerprint)
       // A two-player match can finish with the directory down and only
       // one human left. Only that participant can attest such a finish,
       // after the former referee and the other seats are all offline.
-      const survivor=!isOnline(game,match.leader)&&parties.every(p=>p.route===reporter.route||
-        result.players[p.id].standIn&&!isOnline(game,p.route))&&
+      const online=store.onlineRoutes?yield store.onlineRoutes(game):null
+      const present=route=>online?online.has(route):isOnline(game,route)
+      const survivor=!present(match.leader)&&parties.every(p=>p.route===reporter.route||
+        result.players[p.id].standIn&&!present(p.route))&&
         !result.players[parties[grants.indexOf(reporter)].id].standIn
       if(agrees.count<2&&!survivor)return {pending:true}
     }
     for(const p of result.players)p.earned=result.income[p.team]
     const rounds=previous.map(p=>p.result).concat(result)
-    for(const [i,party] of parties.entries())pay(store,game,header,rounds,party,grants[i],fingerprint,now)
-    store.run('INSERT INTO round_scores VALUES (?,?,?)',game,n,json({header,result}))
-    store.run('DELETE FROM votes WHERE game=? AND round=?',game,n)
-    if(n===header.roundCount)store.run('DELETE FROM matches WHERE id=?',game)
+    for(const [i,party] of parties.entries())yield* pay(store,game,header,rounds,party,grants[i],fingerprint,now)
+    yield store.run('INSERT INTO round_scores VALUES (?,?,?)',game,n,json({header,result}))
+    yield store.run('DELETE FROM votes WHERE game=? AND round=?',game,n)
+    if(n===header.roundCount){
+      yield store.run('DELETE FROM matches WHERE id=?',game)
+      if(store.finishMatch)yield store.finishMatch(game)
+    }
     return {duplicate:false}
   })
 }

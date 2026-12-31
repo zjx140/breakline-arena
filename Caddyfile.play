@@ -1,0 +1,6 @@
+:8080 {
+    encode zstd gzip
+    reverse_proxy center:5173 {
+        header_up X-Breakline-Client {http.request.header.CF-Connecting-IP}
+    }
+}

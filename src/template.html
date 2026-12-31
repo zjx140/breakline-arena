@@ -10,7 +10,7 @@
 </head>
 <body>
 <div id="backdrop"></div>
-<section id="lobby">
+<section id="lobby" inert>
   <header>
     <div class="brand"><svg viewBox="0 0 54 40"><path fill="#ff762f" d="M0 38 19 2h35l-5 9H25L11 38z"/><path fill="#fff" d="M16 38 28.5 15h19l-4.6 8.7H35L27.5 38z"/></svg><b>BREAKLINE</b></div>
     <nav>
@@ -32,6 +32,10 @@
       <div class="subtitle"><b>5V5</b>团队死斗<em></em><button id="chooseMap" aria-label="选择地图" title="选择地图"><i data-icon="pin"></i><span id="mapName">白昼港</span><i data-icon="down"></i></button></div>
     </div>
     <div id="launch">
+      <div id="networkActions" hidden>
+        <button id="browse"><i data-icon="search"></i>搜索战局</button>
+        <button id="friends"><i data-icon="lan"></i>好友<span id="friendCount"></span></button>
+      </div>
       <button id="mode">
         <i data-icon="bot"></i><div><small id="modeTag">对战模式</small><strong id="modeTitle">人机对战</strong></div>
         <span id="modeDetail">普通</span><i data-icon="down"></i>

@@ -6,12 +6,13 @@ import {isIP} from 'node:net'
 import {fileURLToPath} from 'node:url'
 import {WebSocketServer} from 'ws'
 import {SignalRooms} from './src/signalling.js'
-import {Accounts} from './server/accounts.mjs'
+import {defaultStun} from './src/direct.js'
+import {Accounts,digest} from './server/accounts.mjs'
 import {accountApi} from './server/api.mjs'
 import {grants} from './server/settlement.mjs'
+import {Social} from './server/social.mjs'
 
-// One origin for the page, login, receipts and WebRTC discovery. Gameplay
-// always runs on a peer and can continue when this service is unavailable.
+// The simulation stays in the referee's browser on both transports.
 const env=process.env
 const origin=env.BREAKLINE_ORIGIN?new URL(env.BREAKLINE_ORIGIN):null
 if(origin&&(origin.protocol!=='https:'||origin.origin+'/'!==origin.href))
@@ -23,13 +24,24 @@ const host=env.BREAKLINE_HOST??(tls?'0.0.0.0':'127.0.0.1')
 if(!origin&&host!=='127.0.0.1')throw Error('对外提供账号登录需要配置 BREAKLINE_ORIGIN 和 HTTPS')
 if(process.argv.includes('--lan')&&!origin)
   console.warn('当前为本机测试入口。联机请在中心服务器配置 HTTPS，所有玩家从同一网址进入。')
+// Keep the standalone build offline-capable, but let online clients start
+// before downloading the lobby background and all fifteen map previews.
+const artwork=new Map()
 const page=readFileSync(new URL('./index.html',import.meta.url),'utf8')
   .replace('<head>','<head><meta name="breakline-center" content="1">')
+  .replace(/data:image\/(png|webp);base64,([A-Za-z0-9+/=]+)/g,(_,format,encoded)=>{
+    const url='/art/'+digest(encoded)+'.'+format
+    artwork.set(url,{type:'image/'+format,bytes:Buffer.from(encoded,'base64')})
+    return url
+  })
 const dir=env.BREAKLINE_DATA_DIR??fileURLToPath(new URL('./.breakline/center',import.meta.url))
 const store=new Accounts(resolve(dir,'accounts.sqlite'))
-const rooms=new SignalRooms(grants(store))
+const stun=env.BREAKLINE_STUN||(origin?defaultStun:undefined)
+const rooms=new SignalRooms(grants(store),{publicOrigin:!!origin,stun})
+const social=new Social(store,rooms)
+rooms.authority.friends=(a,b)=>social.relation(a,b)?.accepted
 const {api,identify}=accountApi(store,!!origin,(game,route)=>
-  [...rooms.rooms.values()].some(room=>room.game===game&&room.peers.has(route)))
+  [...rooms.rooms.values()].some(room=>room.game===game&&room.peers.has(route)),social)
 function allowed(req,requireOrigin){
   const host=req.headers.host
   if(origin?host!==origin.host:!/^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/.test(host??''))return false
@@ -51,6 +63,12 @@ function handler(req,res){
   try{url=new URL(req.url,'http://localhost')}catch{return res.writeHead(400).end()}
   if(url.pathname.startsWith('/api/'))return api(req,res,url)
   if(req.method!=='GET'&&req.method!=='HEAD')return res.writeHead(405).end()
+  if(url.pathname==='/healthz')return res.writeHead(200,{'Content-Type':'text/plain'}).end('ok')
+  const image=artwork.get(url.pathname)
+  if(image){
+    res.writeHead(200,{'Content-Type':image.type,'Cache-Control':'public,max-age=31536000,immutable'})
+    return res.end(image.bytes)
+  }
   if(url.pathname==='/presence'){
     const user=identify(req)
     if(!user||user.id!==req.headers['x-breakline-account'])return res.writeHead(401).end()
@@ -64,13 +82,25 @@ function handler(req,res){
 const server=tls?https.createServer({key:readFileSync(env.BREAKLINE_TLS_KEY),cert:readFileSync(env.BREAKLINE_TLS_CERT)},handler):
   http.createServer(handler)
 const sockets=new WebSocketServer({server,path:'/signal',maxPayload:32768,
+  perMessageDeflate:{serverNoContextTakeover:true,clientNoContextTakeover:true,
+    threshold:1024,zlibDeflateOptions:{level:2}},
   verifyClient:({req})=>{
     const ok=allowed(req,true)
     req.account=ok&&identify(req)
-    return !!req.account
+    return !!req.account&&sockets.clients.size<320
   }})
-sockets.on('connection',(ws,req)=>rooms.connect(ws,clientAddress(req),req.account))
+sockets.on('connection',(ws,req)=>{
+  ws.authenticated=()=>identify(req)?.id===req.account.id
+  rooms.connect(ws,clientAddress(req),req.account)
+})
 setInterval(()=>rooms.check(sockets.clients),1500).unref()
+setInterval(()=>{
+  social.prune()
+  for(const ws of sockets.clients)if(!ws.authenticated()){
+    rooms.remove(ws)
+    ws.close(4001,'登录已失效，请重新登录')
+  }
+},10000).unref()
 setInterval(()=>store.cleanup(),3600000).unref()
 server.on('error',err=>{console.error(err.message);process.exit(1)})
 server.listen(Number(env.PORT||5173),host,()=>{

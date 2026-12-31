@@ -1,0 +1,7 @@
+services:
+  tunnel:
+    image: pinggy/pinggy:latest
+    command: ["-a","false","x:https","-l","http://gateway:8080"]
+  center:
+    environment:
+      BREAKLINE_TRUST_PROXY: "0"

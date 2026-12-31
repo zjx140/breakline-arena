@@ -1,0 +1,154 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {EventEmitter} from 'node:events'
+import {mkdir,mkdtemp} from 'node:fs/promises'
+import {join} from 'node:path'
+import {Accounts,token} from '../server/accounts.mjs'
+import {grants} from '../server/settlement.mjs'
+import {Social} from '../server/social.mjs'
+import {SignalRooms} from '../src/signalling.js'
+
+async function setup(t){
+  const store=new Accounts(':memory:')
+  t.after(()=>store.close())
+  const rooms=new SignalRooms(grants(store))
+  const social=new Social(store,rooms)
+  rooms.authority.friends=(a,b)=>social.relation(a,b)?.accepted
+  async function register(username){
+    const {id,secret}=await store.register({username,nickname:'同名',password:token()})
+    const user=store.user(id),tab=token(16)
+    return {...user,secret,tab,change:(action,username)=>social.change(user,{action,username}),
+      lobby:(view='friends',time)=>social.lobby(user,secret,{tab,view},time)}
+  }
+  function connect(user,details={}){
+    const ws=Object.assign(new EventEmitter(),{readyState:1,log:[],send(raw){this.log.push(JSON.parse(raw))},
+      close(status,message){this.readyState=3;this.status=status;this.reason=message;this.emit('close')},
+      put(m){this.emit('message',JSON.stringify(m))}})
+    rooms.connect(ws,'127.0.0.1',user)
+    ws.put({type:'hello',account:user.id,instance:token(16),room:'ROOM',...details})
+    return ws
+  }
+  const a=await register('Alpha'),b=await register('Bravo'),c=await register('Charlie')
+  return {a,b,c,register,store,social,rooms,connect}
+}
+
+test('membership epoch follows admissions and departures, never a mere socket replacement',async t=>{
+  const {a,b,c,connect,rooms}=await setup(t)
+  rooms.network.parkAfter=8000
+  const first=connect(a),solo=first.log.at(-1)
+  assert.match(solo.epoch,/^[0-9a-f]{32}$/)
+  const second=connect(b),duo=first.log.at(-1)
+  assert.notEqual(duo.epoch,solo.epoch)
+  assert.equal(duo.attached,second.id)
+  const next=connect(a,{instance:first.instance,game:first.log[0].game})
+  assert.equal(next.log[0].continued,true)
+  assert.equal(next.log.at(-1).epoch,duo.epoch)
+  assert.equal(second.log.at(-1).attached,next.id)
+  second.put({type:'exit'})
+  assert.notEqual(next.log.at(-1).epoch,duo.epoch)
+  connect(c)
+  const replaced=next.log.at(-1)
+  assert.equal(replaced.ids.length,duo.ids.length)
+  assert.notEqual(replaced.epoch,duo.epoch)
+})
+
+test('only accepted friends see presence, scoped to open sessions and live rooms',async t=>{
+  const {a,b,c,social,connect}=await setup(t)
+  assert.throws(()=>a.change('request','ALPHA'),{status:400})
+  assert.throws(()=>a.change('request','missing'),{status:404})
+  a.change('request','Ｂｒａｖｏ')
+  assert.throws(()=>a.change('accept','Bravo'),{status:409})
+  assert.throws(()=>b.change('request','alpha'),{status:409})
+  assert.deepEqual(b.lobby().people,[{username:'Alpha',nickname:'同名',relation:'incoming'}])
+  const host=connect(a,{listed:false,rules:{mapId:'mall',roundCount:4}})
+  assert.equal(b.lobby().people[0].room,undefined)
+  assert.equal(c.lobby('rooms').rooms.length,0)
+  assert.equal(connect(c,{intent:'join',friend:'Alpha'}).status,4003)
+  b.change('accept','Alpha')
+  const [friend]=b.lobby().people
+  assert.equal(friend.status,'playing')
+  assert.equal(friend.room.code,'ROOM')
+  assert.equal(friend.room.mapId,'mall')
+  assert.equal(friend.room.rounds,4)
+  assert.ok(!JSON.stringify(friend).includes(a.id))
+  const second=connect(b,{intent:'join',friend:'Alpha',listing:friend.room.listing})
+  assert.equal(a.lobby().people[0].status,'same')
+  second.put({type:'exit'})
+  assert.equal(a.lobby().people[0].status,'online')
+  social.leave(b.secret)
+  assert.equal(a.lobby().people[0].status,'offline')
+  b.lobby('ping',10000)
+  assert.equal(a.lobby('friends',10005).online,1)
+  assert.equal(a.lobby('friends',40001).online,0)
+  b.change('remove','Alpha')
+  assert.deepEqual(a.lobby().people,[])
+  assert.equal(connect(b,{intent:'join',friend:'Alpha',listing:friend.room.listing}).status,4003)
+  host.put({type:'exit'})
+  a.change('request','Bravo');b.change('decline','Alpha')
+  a.change('request','Bravo');a.change('cancel','Bravo')
+  assert.equal(b.lobby().incoming,0)
+})
+
+test('listings exclude private data, stale selections never create or replace a game, holds count toward capacity',async t=>{
+  const {a,b,c,connect,register,rooms}=await setup(t)
+  assert.equal(connect(a,{intent:'join'}).status,4003)
+  assert.equal(rooms.rooms.size,0)
+  const host=connect(a,{intent:'create',listed:true})
+  assert.equal(connect(b,{intent:'create'}).status,4001)
+  const [entry]=b.lobby('rooms').rooms
+  assert.equal(entry.free,9)
+  assert.deepEqual(Object.keys(entry).sort(),['code','free','host','humans','listing','mapId','rounds'])
+  assert.notEqual(entry.listing,host.room.game)
+  host.put({type:'exit'})
+  assert.equal(connect(b,{intent:'join',listing:entry.listing}).status,4003)
+  const next=connect(a,{intent:'create',listed:true})
+  assert.equal(connect(b,{intent:'join',listing:entry.listing}).status,4003)
+  const seat=connect(b,{intent:'join'})
+  for(let i=0;i<8;i++)connect(await register('Full'+i))
+  assert.equal(c.lobby('rooms').rooms[0].free,0)
+  seat.put({type:'away'})
+  assert.equal(c.lobby('rooms').rooms[0].free,0)
+  assert.equal(connect(c).status,4001)
+  assert.equal(b.lobby('rooms').rooms[0].free,1)
+  assert.equal(connect(b,{returning:true}).room,next.room)
+})
+
+test('signaling refuses relay requests, relayed candidates, and game packets even in the same room',async t=>{
+  const {a,b,c,connect}=await setup(t)
+  const host=connect(a),peer=connect(b),other=connect(c,{room:'ELSE'})
+  const link=token(16)
+  const route={to:peer.id,link}
+  const prior=peer.log.length
+  for(const type of ['bridge','relay','frame','action','input'])host.put({...route,type,data:'{}',links:[link]})
+  const candidate='candidate:1 1 udp 2 192.0.2.1 4123 typ relay'
+  host.put({...route,type:'ice',candidate})
+  host.put({...route,type:'offer',sdp:'v=0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\na='+candidate+'\\r\\n'})
+  other.put({...route,type:'dial'})
+  assert.equal(peer.log.length,prior)
+  host.put({...route,type:'ice',candidate:candidate.replace('relay','srflx')})
+  assert.equal(peer.log.at(-1).type,'ice')
+  assert.equal(peer.log.at(-1).from,host.id)
+  assert.doesNotMatch(JSON.stringify(peer.log),/approvalKey|approval_key|password|account|secret|verifier/)
+})
+
+test('friendships and requests survive a restart, presence does not',async t=>{
+  await mkdir('.qa',{recursive:true})
+  const file=join(await mkdtemp('.qa/social-'),'accounts.sqlite')
+  let store=new Accounts(file)
+  t.after(()=>store.close())
+  const register=async username=>store.register({username,password:token()})
+  const a=await register('Forest'),b=await register('River'),c=await register('Lake')
+  const social=new Social(store,new SignalRooms())
+  social.change(a,{action:'request',username:'River'})
+  social.change(b,{action:'accept',username:'Forest'})
+  social.change(c,{action:'request',username:'Forest'})
+  social.lobby(b,b.secret,{tab:token(16)})
+  store.close()
+  store=new Accounts(file)
+  const after=new Social(store,new SignalRooms())
+  const result=after.lobby(a,a.secret,{tab:token(16),view:'friends'})
+  assert.equal(result.incoming,1)
+  assert.equal(result.online,0)
+  assert.deepEqual(result.people.map(p=>[p.username,p.relation,p.status]),
+    [['Lake','incoming',undefined],['River','friend','offline']])
+})

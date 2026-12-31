@@ -4,9 +4,8 @@ import {mkdtemp,mkdir,readdir} from 'node:fs/promises'
 import {execFileSync} from 'node:child_process'
 import {resolve,join} from 'node:path'
 import {Accounts,token,sessionSeconds} from '../server/accounts.mjs'
-import {grants,settle} from '../server/settlement.mjs'
+import {grants,settle,approveGear} from '../server/settlement.mjs'
 import {PeerRoom} from '../src/peer-room.js'
-import {approveGear} from '../src/account-proof.js'
 import {STEP} from '../src/rules.js'
 import {quote} from '../src/economy.js'
 import {validateGear} from '../src/gear.js'
@@ -115,7 +114,11 @@ test('the centre reprices real orders, rejects forged charges and rolls back the
   const {route,id,grant}=players[1],p=peer.sim.players[id]
   Object.assign(p,{hp:0,spawnIn:STEP})
   const kit={...config,armorTier:5},cost=quote(kit,peer.books.get(route).owned,true).total
-  const approval=await approveGear({approvalKey:grant.approvalKey,id:route,mesh:{game}},kit,1,cost,true)
+  assert.equal(grant.approvalKey,undefined)
+  const dataToSign={game,gear:kit,round:1,cost,discount:true}
+  await assert.rejects(approveGear(db,outsider.user,dataToSign,()=>true),{status:403})
+  await assert.rejects(approveGear(db,mate.user,dataToSign,()=>false),{status:409})
+  const approval=await approveGear(db,mate.user,dataToSign,(g,r)=>g===game&&r===route)
   const request={...kit,type:'gear',cost,round:1,life:p.life,order:1,approval}
   assert.equal(peer.command(route,request,1).cost,880)
   peer.tick(2)
@@ -150,6 +153,12 @@ test('several rounds, changed referee, recovery and replay preserve balances and
   const next=finish([3050,2700])
   assert.equal(settle(db,all[0].user,next).pending,true)
   assert.equal(settle(db,all[0].user,first).duplicate,false)
+  const mid=db.summaries(all[0].id).results[0]
+  assert.equal(mid.played,1)
+  assert.equal(mid.result,null)
+  assert.equal(mid.players,undefined)
+  const back=grants(db).register({account:all[0].user},{game,code:'PLAY',peers:new Map()},players[0].route,{})
+  assert.deepEqual(back.paid,[{round:1,money:db.report(all[0].id,game).rounds[0].money}])
   assert.equal(settle(db,all[2].user,next).pending,true)
   assert.equal(settle(db,all[1].user,next).duplicate,false)
   peer.sim.startRound(()=>.4)
@@ -161,6 +170,11 @@ test('several rounds, changed referee, recovery and replay preserve balances and
     const wallet=db.profile(account.id).wallet
     assert.equal(wallet.results.length,1)
     assert.equal(wallet.results[0].rounds.length,3)
+    assert.deepEqual(db.report(account.id,game),wallet.results[0])
+    const [card]=db.summaries(account.id).results
+    assert.equal(card.played,3)
+    assert.equal(card.result,wallet.results[0].total.result)
+    assert.equal(card.kills,wallet.results[0].total.players[wallet.results[0].total.me].kills)
     assert.equal(wallet.entries.filter(e=>e.kind==='entry').length,1)
     assert.equal(wallet.entries.filter(e=>e.kind==='income').length,3)
     assert.equal(wallet.results[0].total.money.spent,3000)
@@ -193,6 +207,12 @@ test('fresh server and a second device retain more than 30 entries and 20 games'
   assert.equal(older.entries.at(-1).kind,'welcome')
   assert.equal(new Set([...wallet.entries,...older.entries].map(e=>e.seq)).size,47)
   assert.equal(wallet.results.length,20)
+  const cards=db.summaries(login.id)
+  assert.deepEqual(cards.results.map(r=>r.id),wallet.results.map(r=>r.id))
+  assert.equal(cards.older,wallet.older)
+  assert.equal(db.summaries(login.id,cards.older).results.length,3)
+  assert.throws(()=>db.report(token(16),cards.results[0].id),{status:404})
+  assert.throws(()=>db.report(login.id,'invalid'),{status:400})
   assert.equal(db.history(login.id,wallet.older).results.length,3)
   // Copy the running WAL database. Recovery must not re-enable a session.
   room(db,[p])

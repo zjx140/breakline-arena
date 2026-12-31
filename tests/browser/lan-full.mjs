@@ -1,4 +1,5 @@
 import {chromium} from 'playwright-core'
+import {build} from 'esbuild'
 import {once} from 'node:events'
 import {spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
@@ -16,6 +17,8 @@ let port=0
 const server=spawn(process.execPath,['tests/signal-host.mjs'],{windowsHide:true,env:{...process.env,PORT:String(port),BREAKLINE_WALLET_DIR:walletDir}})
 const stopped=once(server,'exit')
 const errors=[],clients=[]
+const decoder=(await build({entryPoints:['src/peer-codec.js'],format:'iife',globalName:'testWire',
+  write:false,bundle:true,target:'es2020'})).outputFiles[0].text
 let browser
 try{
   const [intro]=await Promise.race([once(server.stdout,'data'),stopped.then(()=>assert.fail('Host failed to start'))])
@@ -25,9 +28,13 @@ try{
     const page=await browser.newPage({viewport:{width:800,height:500}})
     const client={page,name,frames:new Map(),counts:{},positions:new Set(),lives:new Set(),delay}
     clients.push(client)
+    await page.addInitScript({content:decoder+'\nwindow.testWire=testWire;'})
     page.setDefaultTimeout(20000)
     page.on('pageerror',e=>{errors.push(e.message);console.error(e)})
-    page.on('console',m=>{if(m.type()==='error'||/GL_INVALID|shader error/i.test(m.text()))errors.push(m.text())})
+    page.on('console',m=>{
+      if(m.text().includes('WebRTC initialization'))console.error(m.text())
+      if(m.type()==='error'||/GL_INVALID|shader error/i.test(m.text()))errors.push(m.text())
+    })
     await page.exposeFunction('sampleRTC',(payload,key)=>{
       const frame=JSON.parse(payload)
       if(!frame.players)return
@@ -67,13 +74,11 @@ try{
       const open=RTCPeerConnection.prototype.createDataChannel
       RTCPeerConnection.prototype.createDataChannel=function(...args){
         const c=open.apply(this,args)
-        let parts='',due=0,n=0
+        const rx=new window.testWire.FrameDecoder()
+        let due=0,n=0
         function collect(chunk){
-          if(chunk==='.')return
-          if(chunk[0]==='+'){parts+=chunk.slice(1);return}
-          const raw=parts+chunk
-          parts=''
-          if(raw.includes('"handover":'))window.sampleRTC(raw,route)
+          const frame=rx.receive(chunk)?.value
+          if(frame?.handover)window.sampleRTC(JSON.stringify(frame),route)
         }
         if(first){
           const send=c.send.bind(c)

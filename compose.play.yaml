@@ -1,0 +1,27 @@
+name: breakline-play
+services:
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --protocol ${TUNNEL_PROTOCOL:-auto} --edge-ip-version 4 --url http://gateway:8080
+    security_opt:
+      - no-new-privileges:true
+  gateway:
+    image: caddy:2-alpine
+    volumes:
+      - ./Caddyfile.play:/etc/caddy/Caddyfile:ro
+    depends_on:
+      center:
+        condition: service_healthy
+  center:
+    build: .
+    environment:
+      BREAKLINE_ORIGIN: "https://${PLAY_DOMAIN:-waiting.invalid}"
+      BREAKLINE_TRUST_PROXY: "1"
+      BREAKLINE_STUN: "${BREAKLINE_STUN:-}"
+    volumes:
+      - play-accounts:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  play-accounts:

@@ -93,7 +93,7 @@ export function settleFrame(network,gameId,state,me,journal){
   const receipts=[]
   let changed=false
   for(const row of journal.receipts){
-    const saved=series.rounds.find(r=>r.round===row.round)
+    const saved=series.rounds.find(r=>r.round===row.round)??state.paid?.find(r=>r.round===row.round)
     if(saved){
       receipts.push(saved.money)
       continue
@@ -119,7 +119,7 @@ export function settleFrame(network,gameId,state,me,journal){
     if(network&&centered){
       // Project the new balance immediately. The server replaces this
       // in-memory copy with its own committed statement after validation.
-      cloud.wallet={...base,...saved}
+      cloud.wallet={...base,...saved,results:[series]}
     }else{
       if(network)online=saved
       else offline=saved

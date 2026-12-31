@@ -1,12 +1,30 @@
 node_modules/
+.vercel/
 .qa/
 *.log
 .breakline/
+# Local game shortcuts contain the address shared with players.
+/*.url
+
+# Keep only the example configuration in source control.
 .env
-server.env
 .env.*
 !.env.example
+*.env
+server.env.*
+!server.env.example
 *.key
 *.pem
+*.pfx
+*.p12
+
+# Account stores, journals and backups
+backups/
 *.sqlite
 *.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.dump
+*.sql.gz

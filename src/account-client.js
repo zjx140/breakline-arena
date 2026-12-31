@@ -12,13 +12,14 @@ const message='暂时无法连接中心服务，请检查网络后重试'
 
 export async function api(path,data,account=cloud.user?.id){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000)
-  const headers={}
+  const headers={'X-Breakline-View':'compact'}
   if(account)headers['X-Breakline-Account']=account
   if(data)headers['Content-Type']='application/json'
   try{
     const body=data&&JSON.stringify(data)
     const response=await fetch('/api/'+path,{method:data?'POST':'GET',headers,body,
-      keepalive:path==='settlements'&&new TextEncoder().encode(body).length<60000,
+      keepalive:path==='lobby'&&data?.view==='leave'||path==='seat'&&data.action!=='keep'||
+        path==='settlements'&&new TextEncoder().encode(body).length<60000,
       signal:controller.signal,mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store'})
     const value=await response.json()
     if(!response.ok)throw Object.assign(new Error(value.error||message),{status:response.status})
@@ -61,8 +62,33 @@ function apply(data){
     loadQueue(data.user?.id)
   }
   if(!changed&&data.user?.revision<cloud.user?.revision)return
+  if(changed||data.user?.revision!==cloud.user?.revision)pages.clear()
+  // The current game's receipts are needed for idempotent projections.
+  // The career and ledger read caches are separate from this journal.
+  const recent=changed?[]:cloud.wallet.results
   cloud.user=data.user
-  cloud.wallet=data.wallet??empty()
+  cloud.wallet=data.compact?{...empty(),...data.wallet,results:recent}:data.wallet??empty()
+}
+const pages=new Map()
+export async function readArchive(path){
+  const user=cloud.user
+  if(!user)throw Error('请重新登录')
+  const id=user.id,revision=user.revision,version=epoch
+  let entry=pages.get(path)
+  if(!entry||entry.until<=Date.now()){
+    entry={until:Date.now()+60000,promise:api(path,undefined,id)}
+    pages.set(path,entry)
+    if(pages.size>24)pages.delete(pages.keys().next().value)
+  }
+  try{
+    const data=await entry.promise
+    if(version!==epoch||id!==cloud.user?.id||revision!==cloud.user.revision||data.revision!==revision)
+      throw Error('账号或记录已更新，请刷新列表')
+    return data
+  }catch(e){
+    if(pages.get(path)===entry)pages.delete(path)
+    throw e
+  }
 }
 export function accountStatus(){
   if(cloud.pending&&cloud.volatile)return '本页有待提交的结算，请保持页面开启'
@@ -71,8 +97,15 @@ export function accountStatus(){
   return cloud.user?'已同步至中心服务器':'登录后同步联机金币和战绩'
 }
 
-export async function refreshAccount(){
+let refreshing
+export function refreshAccount(){
   if(!centered)return
+  if(refreshing?.epoch===epoch)return refreshing.promise
+  const current=refreshing={epoch}
+  current.promise=refreshSession().finally(()=>{if(current===refreshing)refreshing=null})
+  return current.promise
+}
+async function refreshSession(){
   const version=epoch
   try{
     const data=await api('session')

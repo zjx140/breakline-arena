@@ -1,0 +1,68 @@
+#lobby[inert]::after{content:"正在载入游戏…";position:fixed;inset:0;z-index:4;display:grid;place-items:center;background:#07142be8;color:var(--ice);font-weight:700;letter-spacing:2px}
+#networkActions,.code-input,.social-tabs,.social-bar,#socialForm,.social-row,.social-tools{display:flex;align-items:center;gap:9px}
+#networkActions button{flex:1;min-height:46px;background:#091932e8;border:1px solid #9cbdd990;border-radius:3px;gap:7px;padding:0 7px;white-space:nowrap;font-size:clamp(14px,1.05vw,18px)}
+#networkActions button:hover{background:#153353;border-color:var(--ice)}
+#networkActions i,.mode-social button,.social-info em,.social-bar button{color:var(--ice)}
+#friendCount{font-size:12px;color:#89efd9}
+#friendCount:empty{display:none}
+#friendCount.attention{color:#ffbb78}
+.mode-social{margin-top:10px}
+.code-input input{min-width:0;letter-spacing:2px;text-transform:uppercase}
+.code-input button{flex:none;font-size:14px;color:var(--ice)}
+.panel:has(#social){width:min(710px,100%);padding:clamp(16px,3vw,32px);border-top:3px solid var(--orange)}
+.panel:has(#social) .top{margin-bottom:15px;padding-bottom:13px}
+#social button,.code-input button{border:1px solid #a1c4ef45;background:#12304c;font-size:14px;white-space:nowrap;border-radius:3px}
+#social button:hover,.code-input button:hover{border-color:var(--ice)}
+#social .social-tabs button{flex:1;min-height:46px;background:none;border:0;border-bottom:2px solid var(--line);color:var(--muted);font-size:16px}
+#social .social-tabs .selected{background:linear-gradient(transparent,#44d8ff17);border-color:var(--ice);color:var(--ice)}
+#social .social-tabs .create{flex:none;color:#ffac76;border:1px solid #ff914562;background:#ff822116}
+#socialForm{margin-top:18px}
+#socialForm input{min-width:0;background:#06172b;min-height:46px;padding:9px 12px;border-radius:3px}
+#socialForm input::placeholder{color:#8da6bf}
+#socialForm button{flex:none;height:46px;color:var(--ice)}
+.social-bar{justify-content:space-between;color:var(--muted);font-size:14px;margin:8px 0;overflow-wrap:anywhere;user-select:text}
+#social .social-bar button,#social .subtle{background:none;border-color:transparent;padding:4px;min-height:36px}
+#social .social-bar button{gap:6px}
+#socialError{color:#ffb38a}
+#socialList{display:grid;gap:7px;max-height:min(440px,48dvh);overflow:auto;scrollbar-width:thin}
+#socialList h3{margin:8px 0 3px}
+.social-empty{background:#06172b87;text-align:center;padding:32px 15px}
+.social-row{background:linear-gradient(120deg,#172f4dad,#08192d);border:1px solid #89b5d933;padding:12px;gap:13px}
+.social-map{width:90px;height:58px;background-size:cover;background-position:center;border-radius:2px;border:1px solid #a4cdf44d}
+.social-info{flex:1;min-width:0;overflow-wrap:anywhere}
+.social-info strong,.social-info small{display:block}
+.social-info em{font:500 14px "Segoe UI",sans-serif;margin-left:4px}
+.social-info small,.room-size small,#social .subtle{color:var(--muted);font-size:13px}
+.social-info small{margin-top:4px}
+.room-size{font-size:18px}
+#social .join{background:var(--orange);color:var(--ink);border:0;padding:0 17px;font-weight:800}
+#social .join:hover{filter:brightness(1.12)}
+.full{font-size:13px;color:#ffb984}
+.status-dot{height:9px;width:9px;background:#7990a5;border-radius:50%}
+[data-state=playing] .status-dot,[data-state=online] .status-dot,[data-state=same] .status-dot{background:#61ecca;box-shadow:0 0 8px #61ecca8a}
+[data-state=same] small,[data-state=online] small{color:#81ecd6}
+[data-state=playing] small{color:#ffbb84}
+#social .danger{color:#ffb294}
+.social-note{margin-top:14px;font-size:13px}
+@media(max-width:540px){
+  #social .social-tabs button{font-size:14px;padding:0 6px}
+  .social-tabs,.social-tools{gap:4px}
+  #socialForm input{font-size:14px;padding:8px}
+  #social button,#social .join{padding:0 9px;font-size:13px}
+  .social-map{display:none}
+  .social-row{gap:7px;padding:10px 8px}
+  .social-info strong{font-size:14px}
+  .social-info em{display:block;margin:1px 0;font-size:12px}
+  .social-info small,.social-note{font-size:12px}
+  .social-row .status-dot{height:6px;width:6px}
+}
+@media(max-height:600px){
+  #networkActions button{font-size:13px;min-height:38px}
+  #socialList{max-height:none}
+}
+@media(max-height:445px) and (orientation:landscape){
+  #home:has(#networkActions:not([hidden])){flex-direction:row;align-items:center;gap:5vw;right:6vw}
+  #home:has(#networkActions:not([hidden])) .subtitle{flex-wrap:wrap;font-size:13px;gap:3px}
+  #home:has(#networkActions:not([hidden])) #launch{width:min(45vw,290px);flex:none}
+  #networkActions i{display:none}
+}

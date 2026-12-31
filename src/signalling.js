@@ -1,5 +1,6 @@
 import {createHash,randomBytes} from 'node:crypto'
 import {REJOIN_SECONDS} from './rules.js'
+import {protocol,stunUrl,directDescription,directCandidate} from './direct.js'
 
 const token=()=>randomBytes(16).toString('hex')
 const valid=value=>typeof value==='string'&&/^[0-9a-f]{32}$/.test(value)
@@ -8,14 +9,26 @@ const identity=key=>typeof key==='string'&&/^[a-f0-9]{64}$/.test(key)?
 const accountKey=account=>createHash('sha256').update('account:'+account.id).digest('hex')
 const send=(ws,msg)=>{if(ws.readyState===1)ws.send(JSON.stringify(msg))}
 
-// Only short-lived discovery, connection descriptions and membership.
-// A peer's public route is different in every room. No client API can
-// send gameplay frames, commands, balances or results via this service.
 export class SignalRooms{
   rooms=new Map()
   online=new Map()
   holds=new Map()
-  constructor(authority){this.authority=authority}
+  constructor(authority,network={}){
+    this.authority=authority
+    this.network={...network,stun:stunUrl(network.stun)}
+  }
+  playing(id){return this.online.get(accountKey({id}))?.room}
+  seats(room,key){
+    let used=room.peers.size
+    const now=Date.now()
+    for(const [held,h] of this.holds)if(h.room===room&&h.until>now&&held!==key)used++
+    return used
+  }
+  describe(room,id){
+    const used=this.seats(room,accountKey({id}))
+    return {code:room.code,listing:room.listing,mapId:room.details?.mapId,rounds:room.details?.rounds,
+      host:room.peers.get(room.leader)?.nickname,humans:room.peers.size,free:Math.max(0,10-used)}
+  }
   presence(key,account){
     const id=account?accountKey(account):identity(key),held=this.holds.get(id)
     if(held&&held.until>Date.now()&&this.rooms.get(held.room.code)===held.room)
@@ -25,13 +38,20 @@ export class SignalRooms{
   connect(ws,address,account){
     ws.account=account
     ws.address=address
-    ws.lastSeen=Date.now()
+    ws.lastSeen=ws.started=ws.rateAt=Date.now()
+    ws.messages=0
     ws.on('pong',()=>ws.lastSeen=Date.now())
     ws.on('error',()=>ws.terminate())
     ws.on('close',()=>this.remove(ws))
-    ws.on('message',raw=>{
+    ws.on('message',(raw,binary)=>{
       if(ws.readyState!==1)return
       try{
+        const now=Date.now()
+        if(now-ws.rateAt>=1000){
+          ws.rateAt=now
+          ws.messages=0
+        }
+        if(binary||++ws.messages>600||raw.length>32768)return ws.close(4008,'连接数据超出限制')
         const m=JSON.parse(raw)
         if(!ws.room)return this.hello(ws,m)
         const room=ws.room
@@ -53,8 +73,7 @@ export class SignalRooms{
           return
         }
         if(m.type==='standbys'){
-          // The directory only needs the two routes. No frame times,
-          // network measurements or gameplay state cross this socket.
+          // The directory only needs the two backup routes.
           if(ws.id!==room.leader||m.term!==room.term||!Number.isSafeInteger(m.version)||
             m.version<=(room.plan?.version??0)||!Array.isArray(m.ids)||m.ids.length>2||
             new Set(m.ids).size!==m.ids.length||!m.ids.every(id=>id!==ws.id&&room.peers.has(id)))return
@@ -77,15 +96,14 @@ export class SignalRooms{
         if(m.type==='dial')send(other,{type:'dial',from:ws.id})
         if(!valid(m.link))return
         const route={from:ws.id,link:m.link}
-        if((m.type==='offer'||m.type==='answer')&&typeof m.sdp==='string'&&
-            m.sdp.length<24000&&m.sdp.startsWith('v=0')&&m.sdp.includes('m=application ')&&!/m=(audio|video) /.test(m.sdp))
+        if((m.type==='offer'||m.type==='answer')&&directDescription(m.sdp))
           send(other,{...route,type:m.type,sdp:m.sdp})
-        if(m.type==='ice'&&typeof m.candidate==='string'&&m.candidate.startsWith('candidate:')&&m.candidate.length<1600){
+        if(m.type==='ice'&&directCandidate(m.candidate)){
           send(other,{...route,type:'ice',candidate:m.candidate})
           // Some LANs do not resolve .local names. Try the address of
           // this peer's own connection too, never an arbitrary remote IP.
           const parts=m.candidate.split(' ')
-          if(parts[4]?.endsWith('.local')&&parts[2]?.toLowerCase()==='udp'&&parts[7]==='host'&&ws.address){
+          if(!this.network.publicOrigin&&parts[4]?.endsWith('.local')&&parts[2]?.toLowerCase()==='udp'&&parts[7]==='host'&&ws.address){
             parts[4]=ws.address
             send(other,{...route,type:'ice',candidate:parts.join(' ')})
           }
@@ -95,6 +113,8 @@ export class SignalRooms{
   }
   hello(ws,m){
     if(this.authority&&(!ws.account||m.account!==ws.account.id))return ws.close(4001,'账号已切换，请重新登录')
+    if(this.authority&&(m.relay||m.protocol!==protocol&&this.network.publicOrigin))
+      return ws.close(4001,'联机版本已更新，请刷新游戏')
     const code=String(m.room??'').trim().toUpperCase(),key=this.authority?accountKey(ws.account):identity(m.key)
     if(m.type!=='hello'||!key||!/^[A-Z0-9]{4,8}$/.test(code)||!valid(m.instance))
       return ws.close(4001,'请检查玩家标识和房间码')
@@ -102,24 +122,45 @@ export class SignalRooms{
     if(prior&&prior.instance!==m.instance&&prior.readyState===1)
       return ws.close(4001,this.authority?'该账号已在另一处对战':'该浏览器已在对战，请勿重复加入')
     let room=this.rooms.get(code)
+    if(room&&room.protocol!==protocol)return ws.close(4003,'该战局仍在使用旧版，请换一个房间码')
+    if(!m.game){
+      if(m.intent==='create'&&room)return ws.close(4001,'房间码已被占用，请换一个')
+      if((m.intent==='join'||m.listing||m.friend)&&(!room||m.listing&&room.listing!==m.listing))
+        return ws.close(4003,'该战局已结束或更换，请刷新战局列表')
+      if(m.friend){
+        const friend=[...room.peers.values()].find(p=>p.account?.username===m.friend)
+        if(!friend||!this.authority?.friends?.(ws.account.id,friend.account.id))
+          return ws.close(4003,'好友已离开或好友关系已变化')
+      }
+    }
     if(m.returning&&!room&&!m.game)return ws.close(4003,'原房间已关闭')
     if(room&&m.game&&m.game!==room.game)return ws.close(4003,'原场对战已结束')
     if(!room){
       if(this.rooms.size>=24)return ws.close(4001,'房间数量已达上限')
-      room={code,game:valid(m.game)?m.game:token(),peers:new Map(),
+      room={code,protocol,listing:token(),game:valid(m.game)?m.game:token(),peers:new Map(),
         term:valid(m.game)&&Number.isSafeInteger(m.term)?m.term:1,leader:valid(m.game)&&valid(m.leader)?m.leader:null}
     }
     const id=createHash('sha256').update(room.game+key).digest('hex').slice(0,32)
-    if(!room.peers.has(id)&&room.peers.size>=10)return ws.close(4001,'房间已满')
+    if(!room.peers.has(id)&&this.seats(room,key)>=10)return ws.close(4001,'房间已满，掉线席位暂时保留')
     let grant
     if(this.authority){
       try{grant=this.authority.register(ws,room,id,m)}
       catch(e){return ws.close(4003,e.status?e.message:'账号服务暂时不可用')}
-      ws.nickname=grant.nickname
+      if(grant?.then)return grant.then(result=>this.attach(ws,m,room,key,id,prior,result))
     }
+    this.attach(ws,m,room,key,id,prior,grant)
+  }
+  attach(ws,m,room,key,id,prior,grant){
+    const {code}=room
+    if(grant)ws.nickname=grant.nickname
     this.rooms.set(code,room)
+    const continued=!!prior&&m.game===room.game&&prior.room===room&&m.instance===prior.instance
     if(prior){
-      this.remove(prior,true)
+      // A scheduled function rollover replaces only the socket. Keep the
+      // room leadership and ordered peer paths intact across the change.
+      if(continued){
+        prior.room=null
+      }else this.remove(prior,true)
       prior.close(4003,'已恢复连接')
       this.rooms.set(code,room)
     }
@@ -131,12 +172,19 @@ export class SignalRooms{
     this.holds.delete(key)
     this.online.set(key,ws)
     room.peers.set(id,ws)
+    // Replacing one WebSocket must not wake the rest of a stable mesh.
+    // A real departure / admission changes the epoch even at equal size.
+    if(this.network.parkAfter&&(!continued||!room.epoch))room.epoch=token()
     room.leader??=id
-    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term,...grant})
-    this.roster(room)
+    const network=this.authority?{protocol,stun:this.network.stun,renewAfter:this.network.renewAfter,
+      parkAfter:this.network.parkAfter,continued,nickname:ws.nickname}:{}
+    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term,...network,
+      paid:grant?.paid?.length?grant.paid:undefined})
+    this.roster(room,id)
   }
-  roster(room){
+  roster(room,attached){
     const msg={type:'peers',ids:[...room.peers.keys()],leader:room.leader,term:room.term}
+    if(this.network.parkAfter)Object.assign(msg,{epoch:room.epoch,attached})
     if(room.plan)msg.plan=room.plan
     if(this.authority)msg.names=Object.fromEntries([...room.peers].map(([id,p])=>[id,p.nickname]))
     for(const peer of room.peers.values())send(peer,msg)
@@ -146,6 +194,7 @@ export class SignalRooms{
     if(!room||room.peers.get(ws.id)!==ws)return
     ws.room=null
     room.peers.delete(ws.id)
+    if(this.network.parkAfter)room.epoch=token()
     this.online.delete(ws.key)
     if(!explicit&&room.peers.size)this.holds.set(ws.key,{room,until:Date.now()+REJOIN_SECONDS*1000})
     if(!room.peers.size){
@@ -166,7 +215,7 @@ export class SignalRooms{
     const now=Date.now()
     for(const [key,h] of this.holds)if(h.until<=now)this.holds.delete(key)
     for(const ws of sockets){
-      if(now-ws.lastSeen>5500||ws.aliveAt&&now-ws.aliveAt>6500){
+      if(!ws.room&&now-ws.started>8000||now-ws.lastSeen>5500||ws.aliveAt&&now-ws.aliveAt>6500){
         this.remove(ws)
         ws.terminate()
       }

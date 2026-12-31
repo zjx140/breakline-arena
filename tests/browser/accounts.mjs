@@ -10,10 +10,13 @@ import assert from 'node:assert/strict'
 await mkdir('.qa',{recursive:true})
 const dir=await mkdtemp(resolve('.qa/accounts-web-'))
 let port=0,server,stopped,origin,browser
+const cluster=process.argv.includes('--cluster')
+const runId=cluster?randomBytes(4).toString('hex'):''
 const errors=[],network=[],password='Game test '+randomBytes(16).toString('hex')
 async function boot(){
-  server=spawn(process.execPath,['server.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
-    env:{...process.env,BREAKLINE_DATA_DIR:dir,PORT:String(port),BREAKLINE_ORIGIN:'',BREAKLINE_HOST:'127.0.0.1'}})
+  server=spawn(process.execPath,[cluster?'tests/cloud-host.mjs':'server.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
+    env:{...process.env,BREAKLINE_DATA_DIR:dir,PORT:String(port),BREAKLINE_ORIGIN:'',BREAKLINE_HOST:'127.0.0.1',
+      QA_RENEW:'15000'}})
   stopped=once(server,'exit')
   const [line]=await Promise.race([once(server.stdout,'data',{signal:AbortSignal.timeout(15000)}),stopped.then(()=>assert.fail('Account server failed'))])
   origin=line.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
@@ -26,6 +29,7 @@ async function stop(){
 // gear authorization and settlement requests use the production code.
 function probe(){
   window.details=()=>({id:myId,life:me?.life,round:state?.round,waiting,playing,intermission:state?.intermission,
+    transport:roomLink?.mesh.transport,parked:!!roomLink?.mesh.parked,open:roomLink?.mesh.ws?.readyState===1,
     host:!!roomLink?.room,standbys:state?.standbys,connected:roomLink?.mesh.links.size,armor:me?.armorTier,hp:me?.hp,
     humans:state?.players.filter(p=>!p.bot).length,
     gold:roomBook?.balance,online:cloud.wallet.balance,pending:cloud.pending,err:cloud.error,gameId,
@@ -52,6 +56,13 @@ const attach=async p=>{
 }
 async function client({mode=1,instrument=true,width=1060,height=680,code='PEER9',rounds=2}={}){
   const p=await browser.newPage({viewport:{width,height}})
+  p.archiveReads=[]
+  p.seatKeeps=0
+  p.on('request',req=>{
+    const path=new URL(req.url())
+    if(['/api/history','/api/transactions'].includes(path.pathname))p.archiveReads.push(path.pathname+path.search)
+    if(path.pathname==='/api/seat'&&req.postDataJSON()?.action==='keep')p.seatKeeps++
+  })
   p.setDefaultTimeout(17500)
   p.on('pageerror',err=>{errors.push(err.message);console.error('Page error',err.message.slice(0,120))})
   if(process.env.BREAKLINE_DIAGNOSTICS)p.on('console',m=>{
@@ -61,6 +72,7 @@ async function client({mode=1,instrument=true,width=1060,height=680,code='PEER9'
     assert.match(ws.url(),/\/signal$/)
     ws.on('framesent',({payload})=>{
       const item=JSON.parse(payload)
+      if(['bridge','relay'].includes(item.type))errors.push('Forbidden game transport '+item.type)
       if(/"(players|password|history|secret|session|approvalKey|pulses|projectiles|score|wallet|tickets|receipts|positions|balance|loots|input|yaw)":/.test(payload))
         errors.push('Unexpected signalling data '+item.type)
     })
@@ -83,7 +95,7 @@ async function client({mode=1,instrument=true,width=1060,height=680,code='PEER9'
 async function login(p,username,nickname,pass=password){
   if(!await p.isVisible('#account-form'))await p.click('#profile')
   if(nickname)await p.click('[data-action=register]')
-  await p.fill('#account-username',username)
+  await p.fill('#account-username',username+runId)
   if(nickname)await p.fill('#account-nickname',nickname)
   await p.fill('#account-password',pass)
   if(nickname)await p.fill('#account-confirm',pass)
@@ -126,11 +138,26 @@ try{
   await wait(a,()=>window.details().connected===1&&window.details().names[5]==='北风')
   for(const p of [a,b]){
     const s=await details(p)
+    assert.equal(s.transport,'P2P 直连')
     assert.equal(s.gold,13000)
     assert.equal((await profile(p)).wallet.balance,16000)
     await checkStorage(p)
   }
   console.log('center-test two registered peers in real WebRTC, entry still provisional')
+  if(cluster){
+    const sleepBoth=()=>Promise.all([a,b].map(p=>wait(p,()=>window.details().parked&&
+      !window.details().open&&window.details().humans===2&&window.details().connected===1)))
+    await sleepBoth()
+    const game=(await details(a)).gameId
+    await b.evaluate(()=>window.dispatchEvent(new Event('offline')))
+    await wait(a,()=>window.details().humans===1&&window.details().connected===0&&window.details().parked)
+    await b.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await sleepBoth()
+    assert.equal((await details(b)).gameId,game)
+    assert.equal((await details(b)).id,5)
+    assert.equal((await details(b)).gold,13000)
+    console.log('center-test two-player room slept through reserved seat and resumed the original seat')
+  }
   await a.evaluate(()=>window.prepareShop())
   await wait(b,()=>window.details().hp===0)
   const receipt=await b.evaluate(()=>window.buyArmor())
@@ -190,6 +217,7 @@ try{
   await login(other,'alice99')
   assert.equal(await other.textContent('#nickname'),'银翼')
   assert.equal((await profile(other)).wallet.balance,17200)
+  assert.deepEqual(other.archiveReads,[])
   await other.click('#wallet')
   await other.waitForSelector('.cash-log')
   await other.locator('.ledger-lines summary').last().click()
@@ -197,8 +225,16 @@ try{
   await screenshot(other,'wallet-mobile')
   await other.click('[data-action=close]')
   await other.click('nav [data-page=career]')
+  await other.waitForSelector('[data-action=report0]')
+  assert.deepEqual(other.archiveReads,['/api/transactions','/api/history?view=summary'])
   await other.click('[data-action=report0]')
+  await other.waitForSelector('.report-tabs')
   assert.equal(await other.locator('.report-tabs button').count(),3)
+  assert.match(other.archiveReads[2],/^\/api\/history\?game=[a-f0-9]{32}$/)
+  await other.click('[data-action=close]')
+  await other.click('[data-action=report0]')
+  await other.waitForSelector('.report-tabs')
+  assert.equal(other.archiveReads.length,3)
   await other.click('[data-action=close]')
   await other.click('[data-action=close]')
   await other.click('#mode')
@@ -259,17 +295,43 @@ try{
   if(process.argv.includes('--full')){
     for(const p of [a,b,other,challenger,ally])await p.close()
     const party=[]
-    // Nine unmodified copies of the production page; only the referee
-    // gets a test hook to end the round at a known score.
+    // In the cloud test any seat may need to finish after an election.
     for(let i=0;i<10;i++){
-      const p=await client({rounds:1,code:'FIVE',instrument:i===0,width:720,height:450})
+      const p=await client({rounds:1,code:'FIVE',instrument:cluster||i===0,width:720,height:450})
       await login(p,'match'+i,'参赛者'+i)
       await p.click('#start')
       await p.waitForSelector('#game:visible')
       party.push(p)
     }
     await wait(party[0],()=>window.details().connected===9&&window.details().humans===10)
-    await party[0].evaluate(()=>window.endTestRound([501,2001]))
+    let leader=party[0]
+    if(cluster){
+      const full=()=>Promise.all(party.map(p=>wait(p,()=>window.details().parked&&
+        !window.details().open&&window.details().humans===10&&window.details().connected===9)))
+      await full()
+      const game=(await details(party[0])).gameId
+      await party[0].waitForTimeout(16200)
+      assert.ok(party.every(p=>p.seatKeeps>0))
+      console.log('center-test ten WebSockets retired, real authenticated seat renewals succeeded')
+      const drop=p=>p.evaluate(()=>window.dispatchEvent(new Event('offline')))
+      const back=p=>p.evaluate(()=>window.dispatchEvent(new Event('online')))
+      await drop(party[9])
+      await wait(party[0],()=>window.details().open&&window.details().humans===9)
+      await back(party[9])
+      await full()
+      await drop(party[0])
+      await wait(party[1],()=>window.details().playing&&window.details().open&&
+        document.querySelector('#game').dataset.referee!=='0')
+      await back(party[0])
+      await full()
+      const states=await Promise.all(party.map(details))
+      assert.ok(states.every(s=>s.gameId===game))
+      assert.equal(states.filter(s=>s.host).length,1)
+      leader=party[states.findIndex(s=>s.host)]
+      assert.notEqual(leader,party[0])
+      console.log('center-test follower and referee disconnects woke all peers, rejoined and parked again')
+    }
+    await leader.evaluate(()=>window.endTestRound([501,2001]))
     await Promise.all(party.map(async (p,i)=>{
       await p.waitForSelector('#overlay[data-outcome]')
       await wait(p,()=>document.querySelector('[data-sync]')?.textContent==='已同步至中心服务器')
