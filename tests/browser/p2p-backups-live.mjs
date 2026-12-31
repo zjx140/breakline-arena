@@ -70,10 +70,11 @@ try{
    await p.goto(origin)
    await p.waitForFunction(()=>document.getElementById('profile').dataset.auth==='in')
    await p.click('#start')
-   await p.waitForSelector('#game:visible')
+   await p.waitForSelector(i===9?'#game:visible':'#waitingRoom:visible')
    list.push(p)
    log('joined',i)
  }
+ await Promise.all(list.map(p=>p.waitForSelector('#game:visible')))
  const before=role()
  assert.equal(before.nickname,'Live00')
  let leader=0

@@ -4,7 +4,7 @@ import {grants} from './settlement.mjs'
 import {token,digest,requireValue as check} from './accounts.mjs'
 import {InstanceBus} from './bus.mjs'
 
-const controls=new Set(['exit','away','done','standbys','lead'])
+const controls=new Set(['exit','away','done','standbys','lead','launch'])
 const traffic=new Set(['offer','answer','ice','dial'])
 const lifetime=14000
 export const seatInterval=15000
@@ -119,6 +119,7 @@ export class Directory{
         }
       }else if(socket){
         const p=[...hub.online.values()].find(v=>v.pin===socket.pin)
+        if(m?.type==='launch')check(p&&p.id===p.room.leader&&m.term===p.room.term,'仅限当前房主开始战局',403)
         if(p){
           if(socket.account)check(p.account.id===socket.account.id,'不是本人的席位',403)
           if(m)p.emit('message',JSON.stringify(m))
@@ -179,15 +180,16 @@ export class Directory{
       ) RETURNING 1 AS live`,now+parkedLifetime,pin,now,pin,id,epoch,epoch)
     return !!row
   }
-  async seat(user,secret,{lease,action,epoch}){
+  async seat(user,secret,{lease,action,epoch,term}){
     check(typeof lease==='string'&&/^[0-9a-f]{32}$/.test(lease))
     const pin=seatPin(digest(secret),lease)
     if(action==='keep'){
       check(epoch===undefined||typeof epoch==='string'&&/^[0-9a-f]{32}$/.test(epoch))
       return {live:await this.extend(user.id,pin,epoch)}
     }
-    check(['exit','away','done'].includes(action))
-    await this.change({pin,account:user},{type:action})
+    check(['exit','away','done','launch'].includes(action))
+    if(action==='launch')check(Number.isSafeInteger(term)&&term>0)
+    await this.change({pin,account:user},{type:action,term})
     return {ok:true}
   }
   async park(ws,epoch){

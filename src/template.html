@@ -51,6 +51,44 @@
     <button id="armorQuick" title="更换护甲"><i data-icon="shield"></i><b id="armorSummary"></b><i data-icon="right"></i></button>
   </footer>
 </section>
+<section id="waitingRoom" aria-labelledby="waitTitle" hidden>
+  <div class="wait-shell">
+    <div class="wait-bar">
+      <div class="brand" id="waitBrand" aria-hidden="true"></div>
+      <button type="button" id="copyRoom" aria-label="复制房间码"><span>房间码</span><b id="waitCode"></b><i data-icon="copy"></i></button>
+      <button type="button" id="leaveRoom"><i data-icon="exit"></i>离开房间</button>
+    </div>
+    <div class="wait-banner">
+      <div class="wait-heading">
+        <h2 id="waitTitle">等待玩家加入</h2>
+        <div class="wait-rules"><i data-icon="pin"></i><b id="waitMap"></b><span id="waitRules"></span></div>
+      </div>
+      <div class="wait-clock">
+        <span><i data-icon="timer"></i>自动开始</span>
+        <strong id="waitTime" role="timer" aria-label="开局倒计时">03:00</strong>
+      </div>
+      <div class="wait-progress" aria-hidden="true"><div id="waitProgress"></div></div>
+    </div>
+    <div class="wait-teams">
+      <div class="wait-team">
+        <h3><i data-icon="shield"></i>蓝锋队 <span id="waitBlueCount"></span></h3>
+        <ol id="waitBlue" aria-label="蓝锋队队员"></ol>
+      </div>
+      <div class="wait-team wait-red">
+        <h3><i data-icon="target"></i>赤焰队 <span id="waitRedCount"></span></h3>
+        <ol id="waitRed" aria-label="赤焰队队员"></ol>
+      </div>
+    </div>
+    <div class="wait-actions">
+      <div>
+        <div class="wait-headcount" role="status"><i data-icon="lan"></i>已加入 <b id="waitCount"></b></div>
+        <p>满 10 人或倒计时结束自动开始，空位由 AI 补齐。</p>
+      </div>
+      <button type="button" id="startRoom" class="cta" hidden><i data-icon="play"></i><strong>立即开始</strong><span class="stripes"></span></button>
+      <div id="waitForHost" hidden>房主可提前开始</div>
+    </div>
+  </div>
+</section>
 <section id="game" hidden>
   <canvas id="world"></canvas>
   <div id="hud">

@@ -1,4 +1,4 @@
-import {REJOIN_SECONDS,STEP} from './rules.js'
+import {REJOIN_SECONDS,ROOM_WAIT_MS,ROOM_SIZE,STEP} from './rules.js'
 import {MatchClock} from './match.js'
 import {PeerRoom} from './peer-room.js'
 import {PeerMesh} from './peer-mesh.js'
@@ -22,7 +22,13 @@ export class RoomLink{
     this.config=config
     this.events=events
     this.mesh=new PeerMesh(config,{
-      role:()=>({leader:this.leader,term:this.term}),
+      role:()=>{
+        const time=now()
+        const reserved=this.room&&[...this.room.members].filter(([,m])=>m.until>time)
+          .map(([route,m])=>[route,Math.ceil(m.until-time)])
+        return {leader:this.leader,term:this.term,reserved:reserved?.length?reserved:undefined,
+          waitMs:this.waitUntil===undefined?undefined:Math.max(0,Math.ceil(this.waitUntil-time))}
+      },
       live:()=>this.active,
       stable:()=>{
         if(!this.active||this.rejoining||this.election||!this.latest||!this.mesh.roster.has(this.leader))return false
@@ -77,6 +83,10 @@ export class RoomLink{
   }
   welcome(m){
     this.id=m.id
+    if(!this.played&&Number.isSafeInteger(m.waitMs)){
+      this.waitUntil=Math.min(this.waitUntil??Infinity,now()+Math.max(0,Math.min(ROOM_WAIT_MS,m.waitMs)))
+      if(this.room?.waiting)this.room.waitUntil=this.waitUntil
+    }
     if(m.paid?.length)this.paid=m.paid
     if(m.nickname)this.config.name=m.nickname
     if(this.latest||this.room){
@@ -96,6 +106,7 @@ export class RoomLink{
       }
       if(this.room){
         this.mesh.declare(this.term)
+        if(!this.room.waiting&&m.waitMs>0)this.mesh.launch(this.term)
         if(this.backups.plan)this.publish(this.backups.plan)
       }
       // The directory may point to a provisional successor while a fast
@@ -112,9 +123,9 @@ export class RoomLink{
     this.term=m.term
     this.leader=m.leader
     if(this.id===this.leader){
-      this.room=PeerRoom.create(this.config,this)
+      this.waitUntil??=now()+ROOM_WAIT_MS
+      this.room=PeerRoom.create(this.config,this,this.waitUntil)
       this.admit(this.id,this.config)
-      if(!this.closed)this.startClock()
     }
   }
   peers(m){
@@ -181,13 +192,49 @@ export class RoomLink{
   }
   admit(id,config){
     if(this.room.cursors.has(id))return
+    const time=now()
+    if(id!==this.id&&this.room.waiting&&time>=this.room.waitUntil)this.launch(time)
+    if(!this.room.waiting&&!this.room.members.has(id)){
+      this.mesh.send(id,{type:'rejected',error:'战局已开始，仅限掉线玩家重连'})
+      return
+    }
     if(this.config.account&&this.mesh.names?.[id])config={...config,name:this.mesh.names[id]}
-    const result=this.room.join(id,config,now())
+    const result=this.room.join(id,config,time)
     if(result.error||result.funds){
       const reply={type:'rejected',...result}
       if(id===this.id)this.rejected(reply)
       else this.mesh.send(id,reply)
-    }
+    }else if(this.room.waiting)this.updateWaiting(time)
+  }
+  // Only the elected browser advances this gate. The individual clients
+  // display the synchronized deadline and wait for its actual launch frame.
+  updateWaiting(time){
+    if(!this.room?.waiting||this.closed)return
+    this.room.expire(time)
+    if(time>=this.room.waitUntil||this.room.cursors.size===ROOM_SIZE)return this.launch(time)
+    this.nextRoster=time+2000
+    this.room.broadcast(time)
+  }
+  launch(time=now()){
+    if(this.closed||this.id!==this.leader||!this.room?.start())return false
+    this.waitUntil=undefined
+    this.mesh.launch(this.term)
+    this.room.broadcast(time)
+    this.startClock()
+    return true
+  }
+  showWaiting(time){
+    const packet=this.latest
+    if(!this.active||this.played||!packet||this.waitUntil===undefined)return
+    const seconds=Math.max(0,Math.ceil((this.waitUntil-time)/1000))
+    if(this.shownFrame===packet&&this.shownSeconds===seconds)return
+    this.shownFrame=packet
+    this.shownSeconds=seconds
+    const seats=packet.handover.members.map(([key,id,held])=>({
+      id,name:packet.players[id].name,held:!!held,host:key===this.leader,self:key===this.id
+    }))
+    this.events.waiting?.({seconds,seats,code:this.config.room,mapId:packet.mapId,
+      roundCount:packet.roundCount,difficulty:packet.difficulty,host:this.leader===this.id&&!!this.room})
   }
   rejected(m){
     if(m.funds)this.events.receive({type:'funds',cost:m.funds})
@@ -222,7 +269,10 @@ export class RoomLink{
     }
     if(m.type==='left'){
       this.departed.add(id)
-      if(this.room)this.room.leave(id,true,now())
+      if(this.room){
+        this.room.leave(id,true,now())
+        this.updateWaiting(now())
+      }
       else if(id===this.leader)this.interrupt()
       return
     }
@@ -279,6 +329,8 @@ export class RoomLink{
   frame(packet){
     if(this.closed||this.active&&this.latest&&packet.frame<=this.latest.frame)return
     const {handover:h,...world}=packet
+    if(h.waitMs!==undefined&&(this.played||packet.tick!==0||!Number.isSafeInteger(h.waitMs)||
+       h.waitMs<0||h.waitMs>ROOM_WAIT_MS))return
     if(h.plan&&(!validPlan(h.plan,packet.frame,h.members)||h.plan.ids.includes(this.leader)))return
     if(!h.books){
       const prior=this.latest?.handover
@@ -312,7 +364,14 @@ export class RoomLink{
       this.wokeAt=undefined
       for(const id of this.mesh.links.keys())this.mesh.send(id,{type:'resumed',term:this.term})
     }
-    if(!this.active){
+    if(h.waitMs!==undefined){
+      this.active=true
+      this.waitUntil=Math.min(this.waitUntil??Infinity,this.lastFrame+h.waitMs)
+      this.showWaiting(this.lastFrame)
+      return
+    }
+    this.waitUntil=this.shownFrame=undefined
+    if(!this.active||!this.played){
       this.active=true
       this.events.receive({type:'ready',id:seat[1],code:this.config.room,resumed:this.played||this.config.returning})
       this.played=true
@@ -331,7 +390,7 @@ export class RoomLink{
       referee:h.members.find(m=>m[0]===this.leader)?.[1]})
     if(world.finished&&!this.closed)this.stop()
   }
-  get readyState(){return this.active&&!this.closed?1:0}
+  get readyState(){return this.active&&this.played&&!this.closed?1:0}
   send(msg){
     if(this.readyState!==1)return
     const data=typeof msg==='string'?JSON.parse(msg):msg
@@ -361,7 +420,10 @@ export class RoomLink{
     this.health.lost(id,time)
     this.returning.delete(id)
     this.backups.interrupted(id,time)
-    if(this.room)this.room.leave(id,this.departed.has(id),time)
+    if(this.room){
+      this.room.leave(id,this.departed.has(id),time)
+      this.updateWaiting(time)
+    }
     else if(id===this.leader&&this.latest)this.interrupt()
   }
   interrupt(){
@@ -369,7 +431,7 @@ export class RoomLink{
     this.deadline=now()+REJOIN_SECONDS*1000
     this.advertised=0
     this.active=false
-    if(this.played)this.events.interrupted()
+    if(this.latest)this.events.interrupted()
   }
   claim(id,term){
     if(!Number.isSafeInteger(term)||term<this.term)return
@@ -387,7 +449,7 @@ export class RoomLink{
       this.hint=null
       this.election=null
       this.terminal=null
-      if(this.played)this.interrupt()
+      if(this.latest)this.interrupt()
       clearInterval(this.running)
       this.room?.dispose()
       this.room=null
@@ -504,13 +566,20 @@ export class RoomLink{
     this.term++
     this.mesh.declare(this.term)
     for(const key of this.mesh.links.keys())this.mesh.send(key,{type:'leader',term:this.term})
-    this.startClock()
+    if(room.waiting){
+      // A newer backup may contain more recent remaining time at the
+      // same frozen tick. Keep the deadline already observed locally.
+      room.waitUntil=this.waitUntil??room.waitUntil
+      this.updateWaiting(time)
+    }else this.startClock()
   }
   check(){
     if(this.closed)return
     const time=now()
-    if(this.timer&&this.active&&this.latest&&time>=this.health.next)this.survey(time)
-    if(!this.played&&time-this.started>18000)return this.fail(this.id?
+    if(this.room?.waiting&&(time>=this.room.waitUntil||time>=this.nextRoster))this.updateWaiting(time)
+    if(!this.played)this.showWaiting(time)
+    if(this.timer&&this.active&&this.played&&this.latest&&time>=this.health.next)this.survey(time)
+    if(!this.latest&&time-this.started>18000)return this.fail(this.id?
       '无法与判定玩家直连。请双方尝试支持 UDP 或 IPv6 的网络，本战局不使用中转。':'中心服务连接超时，请检查网络后重试')
     if(!this.room&&this.active&&time-this.lastFrame>5000){
       const old=this.mesh.links.get(this.leader)
@@ -520,7 +589,7 @@ export class RoomLink{
     if(!this.deadline||this.room)return
     const left=Math.ceil((this.deadline-time)/1000)
     if(left<=0)return this.fail('连接未恢复，已返回大厅')
-    if(this.played)this.events.countdown(left)
+    if(this.latest)this.events.countdown(left)
     if(this.mesh.suspended)return
     if(this.terminal&&(!this.mesh.has(this.leader)||this.departed.has(this.leader)||this.vacant))
       return this.frame(this.terminal)
@@ -559,9 +628,9 @@ export class RoomLink{
     clearInterval(this.timer)
     clearInterval(this.running)
     if(quit)for(const key of this.mesh.links.keys())this.mesh.send(key,{type:'left'})
-    this.mesh.close(this.latest?.finished&&this.room?'done':quit||!this.played?'exit':null,!!this.latest?.finished)
+    this.mesh.close(this.latest?.finished&&this.room?'done':quit||!this.latest?'exit':null,!!this.latest?.finished)
     this.room?.dispose()
-    this.room=this.latest=null
+    this.room=this.latest=this.shownFrame=null
     this.election=null
     this.terminal=null
     this.recent=[]

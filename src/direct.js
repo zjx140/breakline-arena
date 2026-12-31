@@ -1,6 +1,6 @@
 // The browser sends only STUN binding requests to discover its mapped
 // address. Do not accept a TURN URL, even from a stale deployment.
-export const protocol='direct-2'
+export const protocol='direct-3'
 export const defaultStun='stun:stun.cloudflare.com:3478'
 export function stunUrl(value){
   if(!value||value==='off')return undefined

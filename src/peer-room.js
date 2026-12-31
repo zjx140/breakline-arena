@@ -4,7 +4,7 @@ import {validLifts} from './lifts.js'
 import {RoomFeed} from './room-feed.js'
 import {validPlan} from './referee.js'
 import {RoundBook,quote,teamIncome} from './economy.js'
-import {REJOIN_SECONDS,TEAM_POINTS} from './rules.js'
+import {REJOIN_SECONDS,ROOM_WAIT_MS,TEAM_POINTS} from './rules.js'
 
 // The elected browser owns the only advancing Match. Other browsers
 // retain the latest handover in RAM without running a second simulation.
@@ -18,8 +18,19 @@ export class PeerRoom{
     this.sim=sim
     this.transport=transport
   }
-  static create(settings,transport){
-    return new PeerRoom(Match.fromSettings(settings),transport)
+  static create(settings,transport,waitUntil){
+    const room=new PeerRoom(Match.fromSettings(settings),transport)
+    room.waitUntil=waitUntil
+    return room
+  }
+  get waiting(){return this.waitUntil!==undefined}
+  start(){
+    if(!this.waiting||!this.cursors.size)return false
+    // No receipt for someone who disconnected before the first spawn.
+    for(const [key,m] of this.members)if(m.until||!this.cursors.has(key))this.leave(key,true,0)
+    this.waitUntil=undefined
+    this.revision=''
+    return true
   }
   static compatible(frame,prior,source,receiver,finished=false){
     const h=frame?.handover
@@ -36,7 +47,12 @@ export class PeerRoom{
         h.members.some(m=>!Array.isArray(m)||!frame.players[m[1]]||!h.books.some(b=>b[0]===m[0])))return false
     // A final kill can also produce the odd tick between two broadcasts.
     const extra=2*(frame.frame-prior.frame)-(frame.tick-prior.tick)
-    if(extra!==0&&!(finished&&extra===1))return false
+    if(prior.handover.waitMs!==undefined){
+      // Roster changes during assembly produce frames at tick zero.
+      if(frame.tick<0||extra<0||!finished&&frame.tick%2!==0)return false
+      if(h.waitMs!==undefined&&(finished||frame.tick!==0||frame.round!==1||
+        !Number.isSafeInteger(h.waitMs)||h.waitMs<0||h.waitMs>prior.handover.waitMs))return false
+    }else if(h.waitMs!==undefined||extra!==0&&!(finished&&extra===1))return false
     if(h.plan&&!validPlan(h.plan,frame.frame,h.members))return false
     if(finished){
       const last=h.reports.at(-1)
@@ -54,6 +70,7 @@ export class PeerRoom{
       opening:h.opening,loadouts:h.loadouts,reports:h.reports,
       supplies:{loot:frame.loot,stations:frame.stations,waiting:h.waiting,nextId:h.nextId}})
     const room=new PeerRoom(sim,transport)
+    if(h.waitMs!==undefined)room.waitUntil=now+Math.max(0,Math.min(ROOM_WAIT_MS,h.waitMs)-sinceFrame)
     room.feed.frame=frame.frame
     for(const [key,journal] of h.books)room.books.set(key,RoundBook.fromJournal(journal))
     for(const [key,id,remaining] of h.members){
@@ -107,6 +124,7 @@ export class PeerRoom{
     if(explicit){
       this.sim.leave(member.id)
       this.members.delete(key)
+      if(this.waiting)this.books.delete(key)
     }else if(!member.until){
       member.until=now+REJOIN_SECONDS*1000
       this.sim.handoff(this.sim.players[member.id],REJOIN_SECONDS)
@@ -122,7 +140,7 @@ export class PeerRoom{
   }
   command(key,msg,now){
     const sim=this.sim,cursor=this.cursors.get(key)
-    if(!cursor||sim.finished||!msg||typeof msg!=='object')return
+    if(this.waiting||!cursor||sim.finished||!msg||typeof msg!=='object')return
     const {id}=this.members.get(key),p=sim.players[id]
     if(msg.type==='gear'){
       const result=sim.planGear(id,msg)
@@ -148,7 +166,7 @@ export class PeerRoom{
   }
   tick(now){
     this.expire(now)
-    if(!this.cursors.size||this.sim.finished)return
+    if(this.waiting||!this.cursors.size||this.sim.finished)return
     for(const [key,cursor] of this.cursors){
       if(now-cursor.lastInput>400)delete this.sim.inputs[this.members.get(key).id]
     }
@@ -179,6 +197,7 @@ export class PeerRoom{
     const h=frame.handover={
       members:Array.from(this.members,([key,m])=>[key,m.id,Math.max(0,m.until-now)])
     }
+    if(this.waiting)h.waitMs=Math.max(0,Math.ceil(this.waitUntil-now))
     if(transport.standbys)h.plan=transport.standbys(h.members,frame.frame,now)
     // Stable loadouts and settled scorecards can dwarf the live packet in
     // a long series. Refresh them on changes, new links and skipped frames.

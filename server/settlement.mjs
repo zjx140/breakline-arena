@@ -2,7 +2,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto'
 import {getMap} from '../src/maps.js'
 import {quote,teamIncome} from '../src/economy.js'
 import {validateGear,nameOf} from '../src/gear.js'
-import {TEAM_POINTS,bonusSettings} from '../src/rules.js'
+import {ROOM_WAIT_MS,TEAM_POINTS,bonusSettings} from '../src/rules.js'
 import {MAX_ROUNDS,ROUND_SECONDS} from '../src/rounds.js'
 import {applyReceipt,finalResult} from '../src/settlement.js'
 import {requireValue as check,token,digest,atomic} from './accounts.mjs'
@@ -22,13 +22,14 @@ function rules({mapId='harbor',roundCount=1,difficulty=1,bonusRule}={}){
 // the WebRTC messages. A restart must not invalidate a finished receipt.
 export function grants(store){
   return {
-    register(ws,room,id,hello){
+    register(ws,room,id,hello,reselect=false){
       return atomic(store,function*(){
         const user=yield store.user(ws.account.id)
         const match=yield store.get('SELECT * FROM matches WHERE id=?',room.game)
         const prior=yield store.get('SELECT * FROM participants WHERE game=? AND user_id=?',room.game,user.id)
         if(hello.game)
           check(match&&match.room===digest(room.code)&&prior?.route===id,'原场对战已失效',403)
+        if(hello.game&&room.restoring)room.startAt=Math.min(room.startAt,match.created+ROOM_WAIT_MS)
         if(!match){
           check(!(yield store.get('SELECT 1 FROM round_scores WHERE game=?',room.game)),'本场对战已结束',409)
           const header=rules(hello.rules)
@@ -39,6 +40,15 @@ export function grants(store){
         // Never republish a private match with that player's preferences.
         room.details??=yield store.get('SELECT map_id AS "mapId", rounds, listed FROM listings WHERE game=?',room.game)
         if(prior){
+          // Leaving the waiting room voluntarily releases the unpaid kit.
+          // A later fresh admission can bring a different one.
+          if(reselect){
+            const kit=validateGear(hello.kit)
+            check(quote(kit).total<=user.balance,'金币不足，请先调整配装',409)
+            yield store.run('UPDATE participants SET kit=?,nickname=? WHERE game=? AND user_id=?',
+              digest(json(kit)),user.nickname,room.game,user.id)
+            return {nickname:user.nickname}
+          }
           // After an offline takeover, a spectator of the election can
           // reconnect to the directory before the actual new referee.
           if(hello.game&&room.leader===id&&hello.leader===id&&room.term>1)

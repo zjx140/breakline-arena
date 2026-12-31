@@ -9,6 +9,7 @@ import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
 import {resetStreaks} from './streak.js'
 import {RESPAWN,REJOIN_SECONDS} from './rules.js'
 import {RoomLink} from './room-link.js'
+import {showWaitingRoom} from './waiting-room.js'
 import {randomId} from './peer-mesh.js'
 import {scorecard} from './settlement.js'
 import {getMap} from './maps.js'
@@ -156,6 +157,7 @@ function leave(){
   cancelAnimationFrame(frame)
   roomLink?.stop(true)
   roomLink=null
+  $('waitingRoom').hidden=true
   matchPresence(false)
   unlock();clearInput();closeDialog()
   timeline.reset()
@@ -276,6 +278,15 @@ function start(replay,{cheap=false,authorized=false,target}={}){
       socket:ws=>{socket=ws},
       settle:centered?result=>enqueueReceipt(account,result):undefined,
       receive:data=>receiveRoom(data,replay,target),
+      waiting:data=>{
+        if($('waitingRoom').hidden){
+          closeDialog()
+          $('lobby').hidden=$('backdrop').hidden=true
+          matchPresence(true)
+          syncMusic()
+        }
+        showWaitingRoom(data)
+      },
       interrupted:reconnecting,
       countdown:seconds=>{$('rejoinSeconds').textContent=seconds},
       closed:reason=>{leave();toast(reason)}
@@ -295,6 +306,7 @@ function start(replay,{cheap=false,authorized=false,target}={}){
 function reconnecting(){
   playing=paused=false
   waiting=true
+  $('waitingRoom').hidden=true
   cancelAnimationFrame(frame)
   clearRound()
   clearInput()
@@ -378,6 +390,7 @@ function begin(){
     return false
   }
   waiting=false;playing=true;paused=false
+  $('waitingRoom').hidden=true
   closeDialog()
   matchPresence(!!lobby.mode)
   $('backdrop').hidden=$('lobby').hidden=true
@@ -787,7 +800,7 @@ pad($('refillAction'),()=>interact('refill'))
 $('touchPause').onclick=()=>pause()
 $('respawnShop').onclick=()=>{if(me?.hp<=0)pause(true)}
 refreshWallets()
-initMenu({start,leave,equip,resume,shopContext,holdShop,transport:()=>roomLink?.mesh?.transport??'局域网',
+initMenu({start,leave,launch:()=>roomLink?.launch(),equip,resume,shopContext,holdShop,transport:()=>roomLink?.mesh?.transport??'局域网',
   traffic:()=>roomLink?.mesh?.bytes,
   resize:()=>view?.resize(s),rule:()=>state?.bonusRule??s.bonusRule})
 window.addEventListener('storage',()=>{

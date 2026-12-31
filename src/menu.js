@@ -18,6 +18,7 @@ import {walletPending,refreshWallets,checkPresence,heldSeconds,lobbyWallet} from
 import {centered,cloud,readArchive,initAccount,refreshAccount,accountStatus,acceptServerBalance} from './account-client.js'
 import {showAccount,syncLabel} from './account-ui.js'
 import {socialPanel} from './social-ui.js'
+import {initWaitingRoom} from './waiting-room.js'
 import harborArt from '../assets/maps/harbor.webp'
 import canyonArt from '../assets/maps/canyon.webp'
 import glacierArt from '../assets/maps/glacier.webp'
@@ -93,7 +94,7 @@ function startLabel(){
     $('entryCost').innerHTML='<small>联机账号</small><b>登录 / 注册</b>'
     return
   }
-  button.querySelector('strong').textContent=seconds?'返回对局':'开始对战'
+  button.querySelector('strong').textContent=seconds?'返回对局':lobby.mode?'进入房间':'开始对战'
   button.toggleAttribute('data-returning',!!seconds)
   if(seconds){
     $('entryCost').innerHTML='<small>保留席位 · 免费返回</small><b>'+seconds+' 秒</b>'
@@ -244,7 +245,8 @@ function selectMode(create=false){
       '<div id="roundChoices" role="group" aria-label="战局数">'+counts+'</div>'+
       bonusEditor(draft.bonusRule)+
       tip('初始配装整场只扣一次，战力收入每局结算。每局 '+ROUND_SECONDS/60+' 分钟，每队 '+TEAM_POINTS+' 战力。阵亡后 3 秒复活。对方战力归零或时间结束时我方战力较高，本局获胜。胜局数相同则整场平局。')+
-      btn('confirm',create?'创建并开战 · '+gold(quote(s).total)+' 金币':'确认模式','primary'),actions)
+      (lan?tip('建房后最多等待 3 分钟，满 10 人自动开始，房主也可提前开始。开局后仅限断线重连。'):'')+
+      btn('confirm',create?'创建房间 · '+gold(quote(s).total)+' 金币':'确认模式','primary'),actions)
     chooseCount(draft.roundCount)
     if(lan)$('room').oninput=e=>draft.room=e.target.value.toUpperCase().trim()
     $('bonusBase').oninput=$('bonusStep').oninput=readBonus
@@ -330,6 +332,7 @@ function help(returnTo=closeDialog){
   modal('help','操作指南',`<div class="keys">${keys.map(([k,v])=>'<div class="entry"><kbd>'+k+'</kbd>'+v+'</div>').join('')}</div>`+
     tip('每场开始时只收一次配装费。换局、复活和换回本场已购物品免费。阵亡时按 B 或点「换装 8 折」，只对新购物品打折。敌方每减少 1 点战力，我方每人各得 1 金币。点大厅金币余额可查看收支。')+
     tip('在「对战模式」选 1–'+MAX_ROUNDS+' 局。多局对战每局间隔 '+INTERMISSION+' 秒，打满后比较胜局数，胜局相同则平局。个人战绩按整场累计。')+
+    tip('P2P 房间最多等待 3 分钟，满 10 人自动开始，房主可点「立即开始」。等待时可复制房间码，离开不扣费。开局后仅限原队员断线重连。')+
     tip('P2P 对战由在线玩家判定，掉线时自动接管，AI 暂代 '+REJOIN_SECONDS+' 秒。联机结算按账号保存在中心服务器，人机结算留在本机。所有玩家都离线后无法恢复未完成的战局。')+
     tip('室内图每层都有 2 个弹药站、2 枚烟雾弹和 2 枚闪光弹。室外图全场有 4 个弹药站、两种手雷各 3 枚。投掷物随机布置，双方共享，每种限带 1 枚。小地图下方显示全场可捡数量。未用的道具在阵亡或离开时落地。')+
     tip('手持烟雾弹或闪光弹时，左键远投、右键近抛、双键中投。按住并移动鼠标调整方向，圆点标出预计反弹位置，圆环标出预计爆点。松开任一键投出，切换装备可取消。触屏可按住「投掷」或「近抛」拖动瞄准，也可同时按住两键。')+
@@ -720,6 +723,7 @@ export function pauseMenu(){
 }
 export function initMenu(actions){
   game=actions
+  initWaitingRoom({art,tiers,leave:game.leave,launch:game.launch})
   drawIcons();syncLobby();setupMusic();checkRoomWallet()
   if(centered)social=socialPanel({modal,login:accountDialog,art,pause:pauseMenu,cost:()=>gold(quote(s).total),
     create:()=>selectMode(true),join:({code,listing},friend)=>{

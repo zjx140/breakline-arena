@@ -79,7 +79,7 @@ try{
       parkSizes.push(roster)
       console.log(role,'idle signaling at',Math.round((Date.now()-start)/1000),'seconds, players',roster)
     }
-    if(!['hello','welcome','offer','answer','ice','peers','dial','lead','standbys','alive','away','done','exit','park','parked'].includes(m.type)||
+    if(!['hello','welcome','offer','answer','ice','peers','dial','lead','standbys','alive','away','done','exit','park','parked','launch'].includes(m.type)||
        /"(players|handover|yaw|approval_key|approvalKey|password|balance)":/.test(payload))
       errors.push('Unexpected signaling '+m.type)
     })
@@ -120,12 +120,12 @@ try{
     assert.equal(welcomes,0)
     console.log('QA_FULL_REJECTED',index)
   }else{
-  await page.waitForSelector('#game:visible',{timeout:30000}).catch(async e=>{
+  await page.waitForSelector('#waitingRoom:visible,#game:visible',{timeout:30000}).catch(async e=>{
     console.log('Failed to join',await page.innerText('#toast'),{ice,mapped,signalBytes})
     throw e
   })
   const entryMs=Date.now()-entryAt
-  console.log(role,'in game after',entryMs,'ms')
+  console.log(role,'admitted after',entryMs,'ms')
   inPlay=true
   if(multi&&seats<10&&(first||index===seats-1)){
     await waitForPark(first?1:seats-1)
@@ -134,7 +134,13 @@ try{
   if(multi){
     await page.waitForFunction(n=>window.openChannelCount()===n,seats-1,{timeout:110000,polling:500})
     if(seats===10&&index===seats)await writeFile('/tmp/full','10')
-  }else await page.waitForFunction(()=>document.getElementById('peerRole').textContent.includes('第一备用'),null,{timeout:85000})
+  }
+  if(first&&seats<10){
+    await page.waitForFunction(n=>document.getElementById('waitCount').textContent===n+' / 10',seats,{timeout:85000})
+    await page.click('#startRoom')
+  }
+  await page.waitForSelector('#game:visible',{timeout:130000})
+  if(!multi)await page.waitForFunction(()=>document.getElementById('peerRole').textContent.includes('第一备用'),null,{timeout:85000})
   await page.waitForTimeout(1000)
   await page.keyboard.down('w')
   await page.waitForTimeout(750)

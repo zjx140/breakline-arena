@@ -42,7 +42,7 @@ export class PeerMesh{
       const {account,primary,secondary,armorTier,mods,mapId,roundCount,difficulty,bonusRule}=this.config
       const {listed,intent,listing,friend}=this.config
       const identity=account?{account,listed,intent,listing,friend,protocol,
-        kit:{primary,secondary,armorTier,mods},rules:{mapId,roundCount,difficulty,bonusRule}}:{key:playerKey}
+        kit:{primary,secondary,armorTier,mods},rules:{mapId,roundCount,difficulty,bonusRule}}:{key:playerKey,protocol}
       ws.send(JSON.stringify({type:'hello',room,...identity,instance:this.instance,game:this.game,returning,watch:true,...this.events.role()}))
     }
     ws.onmessage=e=>{
@@ -59,6 +59,7 @@ export class PeerMesh{
         }
         if(m.renewAfter)this.renew=setTimeout(()=>this.connect(true),m.renewAfter)
         this.parkAfter=m.parkAfter
+        this.launchTerm=null
         this.stableSince=0
         this.id=m.id
         this.game=m.game
@@ -76,8 +77,12 @@ export class PeerMesh{
         this.notified=null
         this.parked={lease:m.lease,interval:m.interval,epoch:m.epoch}
         if(m.epoch!==this.epoch||!this.stable())return this.wake()
+        // The socket can retire while a manual launch is in flight.
+        // Confirm the idempotent transition using the new seat lease.
+        if(this.launchTerm)this.launch(this.launchTerm)
         this.keepSeat(time()+(m.delay??m.interval))
       }else if(m.type==='peers'){
+        if(m.started||m.leader!==this.id)this.launchTerm=null
         if(m.epoch!==this.epoch){
           this.notifySleeping()
           this.epoch=m.epoch
@@ -169,6 +174,18 @@ export class PeerMesh{
     if(this.ws?.readyState===1)this.ws.send(JSON.stringify(msg))
   }
   declare(term){this.signal({type:'lead',term})}
+  launch(term){
+    const seat=this.parked
+    if(!seat){
+      this.launchTerm=term
+      return this.signal({type:'launch',term})
+    }
+    this.launchTerm=null
+    // Keep a steady mesh asleep when the host starts the match.
+    void api('seat',{lease:seat.lease,action:'launch',term},this.config.account).catch(()=>{
+      if(this.parked===seat)this.wake()
+    })
+  }
   create(id,key){
     const pc=new RTCPeerConnection({iceServers:this.iceServers})
     const dc=pc.createDataChannel(protocol,{ordered:true,negotiated:true,id:0})

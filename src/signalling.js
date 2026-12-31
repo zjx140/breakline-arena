@@ -1,5 +1,5 @@
 import {createHash,randomBytes} from 'node:crypto'
-import {REJOIN_SECONDS} from './rules.js'
+import {REJOIN_SECONDS,ROOM_SIZE,ROOM_WAIT_MS} from './rules.js'
 import {protocol,stunUrl,directDescription,directCandidate} from './direct.js'
 
 const token=()=>randomBytes(16).toString('hex')
@@ -7,7 +7,9 @@ const valid=value=>typeof value==='string'&&/^[0-9a-f]{32}$/.test(value)
 const identity=key=>typeof key==='string'&&/^[a-f0-9]{64}$/.test(key)?
   createHash('sha256').update(key).digest('hex'):null
 const accountKey=account=>createHash('sha256').update('account:'+account.id).digest('hex')
+const routeFor=(room,key)=>createHash('sha256').update(room.game+key).digest('hex').slice(0,32)
 const send=(ws,msg)=>{if(ws.readyState===1)ws.send(JSON.stringify(msg))}
+const remaining=room=>room.started?0:Math.max(0,Math.min(ROOM_WAIT_MS,(room.startAt??0)-Date.now()))
 
 export class SignalRooms{
   rooms=new Map()
@@ -18,21 +20,31 @@ export class SignalRooms{
     this.network={...network,stun:stunUrl(network.stun)}
   }
   playing(id){return this.online.get(accountKey({id}))?.room}
+  hold(room,key){
+    const known=this.holds.get(key)
+    const held=known?.room===room?known:this.holds.get(routeFor(room,key))
+    return held?.room===room&&held.until>Date.now()?held:null
+  }
   seats(room,key){
     let used=room.peers.size
-    const now=Date.now()
-    for(const [held,h] of this.holds)if(h.room===room&&h.until>now&&held!==key)used++
+    const now=Date.now(),route=routeFor(room,key)
+    for(const [held,h] of this.holds)if(h.room===room&&h.until>now&&held!==key&&held!==route)used++
     return used
   }
   describe(room,id){
-    const used=this.seats(room,accountKey({id}))
+    const key=accountKey({id}),used=this.seats(room,key)
+    const waiting=remaining(room)>0
     return {code:room.code,listing:room.listing,mapId:room.details?.mapId,rounds:room.details?.rounds,
-      host:room.peers.get(room.leader)?.nickname,humans:room.peers.size,free:Math.max(0,10-used)}
+      host:room.peers.get(room.leader)?.nickname,humans:room.peers.size,waiting,
+      free:waiting?Math.max(0,ROOM_SIZE-used):Number(!!this.hold(room,key))}
   }
   presence(key,account){
-    const id=account?accountKey(account):identity(key),held=this.holds.get(id)
-    if(held&&held.until>Date.now()&&this.rooms.get(held.room.code)===held.room)
-      return {code:held.room.code,remaining:held.until-Date.now()}
+    const id=account?accountKey(account):identity(key)
+    if(!id||!this.holds.size)return null
+    for(const room of this.rooms.values()){
+      const held=this.hold(room,id)
+      if(held)return {code:room.code,remaining:held.until-Date.now()}
+    }
     return null
   }
   connect(ws,address,account){
@@ -71,6 +83,15 @@ export class SignalRooms{
             member.close(1000,'done')
           }
           return
+        }
+        if(m.type==='launch'){
+          // No gameplay goes through the directory. The current referee
+          // closes admission, including when all sockets have parked.
+          if(ws.id!==room.leader||m.term!==room.term||room.started)return
+          room.started=true
+          // A player absent at launch never spawned or paid an entry fee.
+          for(const [key,hold] of this.holds)if(hold.room===room)this.holds.delete(key)
+          return this.roster(room)
         }
         if(m.type==='standbys'){
           // The directory only needs the two backup routes.
@@ -113,7 +134,7 @@ export class SignalRooms{
   }
   hello(ws,m){
     if(this.authority&&(!ws.account||m.account!==ws.account.id))return ws.close(4001,'账号已切换，请重新登录')
-    if(this.authority&&(m.relay||m.protocol!==protocol&&this.network.publicOrigin))
+    if(m.protocol!==undefined&&m.protocol!==protocol||this.authority&&(m.relay||m.protocol!==protocol&&this.network.publicOrigin))
       return ws.close(4001,'联机版本已更新，请刷新游戏')
     const code=String(m.room??'').trim().toUpperCase(),key=this.authority?accountKey(ws.account):identity(m.key)
     if(m.type!=='hello'||!key||!/^[A-Z0-9]{4,8}$/.test(code)||!valid(m.instance))
@@ -137,14 +158,21 @@ export class SignalRooms{
     if(room&&m.game&&m.game!==room.game)return ws.close(4003,'原场对战已结束')
     if(!room){
       if(this.rooms.size>=24)return ws.close(4001,'房间数量已达上限')
-      room={code,protocol,listing:token(),game:valid(m.game)?m.game:token(),peers:new Map(),
+      // The original deadline is persisted with the room. A restored
+      // directory may shorten a remaining wait, never grant a new 3 min.
+      const duration=valid(m.game)?(Number.isSafeInteger(m.waitMs)?Math.max(0,Math.min(m.waitMs,ROOM_WAIT_MS)):0):ROOM_WAIT_MS
+      room={code,protocol,listing:token(),game:valid(m.game)?m.game:token(),peers:new Map(),restoring:valid(m.game),
+        startAt:Date.now()+duration,started:duration===0,
         term:valid(m.game)&&Number.isSafeInteger(m.term)?m.term:1,leader:valid(m.game)&&valid(m.leader)?m.leader:null}
     }
-    const id=createHash('sha256').update(room.game+key).digest('hex').slice(0,32)
-    if(!room.peers.has(id)&&this.seats(room,key)>=10)return ws.close(4001,'房间已满，掉线席位暂时保留')
+    const id=routeFor(room,key)
+    const held=this.hold(room,key)
+    if(!room.peers.has(id)&&this.seats(room,key)>=ROOM_SIZE)return ws.close(4001,'房间已满，掉线席位暂时保留')
+    if(!remaining(room)&&!m.game&&!room.peers.has(id)&&!held)
+      return ws.close(4001,'战局已开始，仅限掉线玩家重连')
     let grant
     if(this.authority){
-      try{grant=this.authority.register(ws,room,id,m)}
+      try{grant=this.authority.register(ws,room,id,m,!m.game&&!prior&&!held&&remaining(room)>0)}
       catch(e){return ws.close(4003,e.status?e.message:'账号服务暂时不可用')}
       if(grant?.then)return grant.then(result=>this.attach(ws,m,room,key,id,prior,result))
     }
@@ -170,20 +198,34 @@ export class SignalRooms{
     if(m.watch)ws.aliveAt=Date.now()
     ws.room=room
     this.holds.delete(key)
+    this.holds.delete(id)
     this.online.set(key,ws)
     room.peers.set(id,ws)
     // Replacing one WebSocket must not wake the rest of a stable mesh.
     // A real departure / admission changes the epoch even at equal size.
     if(this.network.parkAfter&&(!continued||!room.epoch))room.epoch=token()
     room.leader??=id
+    if(room.restoring&&room.leader===id&&m.game===room.game&&m.term===room.term){
+      // After a directory restart only the current referee knows the
+      // remaining reservations. Never send account or browser keys.
+      delete room.restoring
+      const now=Date.now()
+      if(Array.isArray(m.reserved))for(const row of m.reserved.slice(0,ROOM_SIZE-1)){
+        if(!Array.isArray(row)||this.seats(room,key)>=ROOM_SIZE)break
+        const [route,ms]=row
+        if(!valid(route)||room.peers.has(route)||!Number.isInteger(ms)||ms<=0||ms>REJOIN_SECONDS*1000)continue
+        this.holds.set(route,{room,until:now+ms})
+      }
+    }
     const network=this.authority?{protocol,stun:this.network.stun,renewAfter:this.network.renewAfter,
       parkAfter:this.network.parkAfter,continued,nickname:ws.nickname}:{}
-    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term,...network,
+    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term,...network,waitMs:remaining(room),
       paid:grant?.paid?.length?grant.paid:undefined})
     this.roster(room,id)
   }
   roster(room,attached){
     const msg={type:'peers',ids:[...room.peers.keys()],leader:room.leader,term:room.term}
+    if(room.started)msg.started=true
     if(this.network.parkAfter)Object.assign(msg,{epoch:room.epoch,attached})
     if(room.plan)msg.plan=room.plan
     if(this.authority)msg.names=Object.fromEntries([...room.peers].map(([id,p])=>[id,p.nickname]))

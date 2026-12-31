@@ -37,7 +37,7 @@ try{
     })
     await page.exposeFunction('sampleRTC',(payload,key)=>{
       const frame=JSON.parse(payload)
-      if(!frame.players)return
+      if(!frame.players||frame.handover.waitMs!==undefined)return
       client.id??=frame.handover.members.find(row=>row[0]===key)[1]
       client.first??=frame.frame
       const hash=createHash('sha256').update(payload).digest('hex')
@@ -115,11 +115,12 @@ try{
     await page.fill('#room','LIVE60')
     await page.click('[data-action=confirm]')
     await page.click('#start')
-    await page.waitForSelector('#game:visible')
-    await page.waitForSelector('#blue:not(:empty)')
+    await page.waitForSelector('#waitingRoom:visible')
     return page
   }
   const a=await join('同行',0),b=await join('对岸',55),c=await join('回声',0)
+  await a.click('#startRoom')
+  await Promise.all([a,b,c].map(p=>p.waitForSelector('#blue:not(:empty)')))
   for(let n=0;n<50&&clients.some(c=>c.id===undefined);n++)await a.waitForTimeout(50)
   assert.deepEqual(clients.map(p=>p.id),[0,5,1])
   assert.ok((await Promise.all([a,b,c].map(p=>p.evaluate(()=>localStorage.getItem('breakline-room-coins-v1'))))).every(r=>!r))

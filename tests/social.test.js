@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {EventEmitter} from 'node:events'
 import {mkdir,mkdtemp} from 'node:fs/promises'
 import {join} from 'node:path'
-import {Accounts,token} from '../server/accounts.mjs'
+import {Accounts,token,digest} from '../server/accounts.mjs'
+import {validateGear} from '../src/gear.js'
 import {grants} from '../server/settlement.mjs'
 import {Social} from '../server/social.mjs'
 import {SignalRooms} from '../src/signalling.js'
@@ -52,6 +53,71 @@ test('membership epoch follows admissions and departures, never a mere socket re
   assert.notEqual(replaced.epoch,duo.epoch)
 })
 
+test('start closes search and direct admission, only the host of the current term can start',async t=>{
+  const {a,b,c,connect}=await setup(t)
+  const host=connect(a,{listed:true}),room=host.room
+  const first=room.startAt
+  assert.ok(host.log[0].waitMs>175000&&host.log[0].waitMs<=180000)
+  const guest=connect(b)
+  guest.put({type:'launch',term:1})
+  host.put({type:'launch',term:2})
+  assert.equal(room.started,false)
+  assert.equal(c.lobby('rooms').rooms[0].free,8)
+  assert.equal(room.startAt,first)
+  host.put({type:'launch',term:1})
+  assert.equal(room.started,true)
+  const [entry]=c.lobby('rooms').rooms
+  assert.equal(entry.waiting,false)
+  assert.equal(entry.free,0)
+  assert.match(connect(c,{intent:'join',listing:entry.listing}).reason,/已开始/)
+  assert.match(connect(c).reason,/已开始/)
+  const replacement=connect(a,{instance:host.instance,game:room.game})
+  assert.equal(replacement.log[0].continued,true)
+  assert.equal(replacement.log[0].waitMs,0)
+  guest.put({type:'away'})
+  assert.equal(b.lobby('rooms').rooms[0].free,1)
+  assert.equal(connect(b,{returning:true}).room,room)
+  assert.equal(room.startAt,first)
+})
+
+test('the original three minute admission deadline survives a host change',async t=>{
+  const {a,b,c,connect}=await setup(t)
+  const host=connect(a,{listed:true}),room=host.room
+  room.startAt=Date.now()+60000
+  const guest=connect(b)
+  assert.ok(guest.log[0].waitMs>0&&guest.log[0].waitMs<=60000)
+  const until=room.startAt
+  host.put({type:'exit'})
+  assert.equal(room.leader,guest.id)
+  assert.equal(room.startAt,until)
+  room.startAt=Date.now()
+  assert.equal(c.lobby('rooms').rooms[0].waiting,false)
+  assert.equal(c.lobby('rooms').rooms[0].free,0)
+  assert.match(connect(c,{returning:true}).reason,/已开始/)
+})
+
+test('leaving before launch releases a kit, reservations that never started cannot enter later',async t=>{
+  const {a,b,c,connect,store}=await setup(t)
+  const host=connect(a,{listed:true}),game=host.room.game
+  const loadout=()=>store.get('SELECT kit FROM participants WHERE user_id=? AND game=?',b.id,game).kit
+  const b1=connect(b,{kit:{primary:'ak'}})
+  const initial=loadout()
+  b1.put({type:'exit'})
+  const changed=validateGear({primary:'ump',secondary:'usp',armorTier:1})
+  const b2=connect(b,{kit:changed})
+  assert.notEqual(loadout(),initial)
+  assert.equal(loadout(),digest(JSON.stringify(changed)))
+  b2.put({type:'away'})
+  const b3=connect(b,{returning:true,kit:{primary:'ak'}})
+  assert.equal(loadout(),digest(JSON.stringify(changed)))
+  assert.equal(b3.id,b1.id)
+  connect(c).put({type:'away'})
+  host.put({type:'launch',term:1})
+  assert.equal(c.lobby('rooms').rooms[0].free,0)
+  assert.match(connect(c,{returning:true}).reason,/已开始/)
+  for(const user of [a,b,c])assert.equal(store.user(user.id).balance,16000)
+})
+
 test('only accepted friends see presence, scoped to open sessions and live rooms',async t=>{
   const {a,b,c,social,connect}=await setup(t)
   assert.throws(()=>a.change('request','ALPHA'),{status:400})
@@ -97,7 +163,8 @@ test('listings exclude private data, stale selections never create or replace a 
   assert.equal(connect(b,{intent:'create'}).status,4001)
   const [entry]=b.lobby('rooms').rooms
   assert.equal(entry.free,9)
-  assert.deepEqual(Object.keys(entry).sort(),['code','free','host','humans','listing','mapId','rounds'])
+  assert.equal(entry.waiting,true)
+  assert.deepEqual(Object.keys(entry).sort(),['code','free','host','humans','listing','mapId','rounds','waiting'])
   assert.notEqual(entry.listing,host.room.game)
   host.put({type:'exit'})
   assert.equal(connect(b,{intent:'join',listing:entry.listing}).status,4003)

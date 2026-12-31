@@ -7,7 +7,8 @@ import {randomId} from './peer-mesh.js'
 const statuses={offline:'离线',online:'在线',playing:'对战中',same:'同一战局'}
 const messages={request:'已发送好友申请',accept:'已成为好友',decline:'已拒绝申请',cancel:'已撤回申请',remove:'已移除好友'}
 const button=(command,label,style='')=>`<button type="button" class="${style}" data-social="${command}">${label}</button>`
-const joinButton=(room,text)=>room.free?button('join',text,'join'):'<span class="full">暂无空位</span>'
+const joinButton=(room,text)=>room.free?button('join',room.waiting===false?'返回战局':text,'join'):
+  '<span class="full">'+(room.waiting===false?'已开局':'暂无空位')+'</span>'
 const empty=text=>'<p class="social-empty">'+text+'</p>'
 
 // An active game already proves presence through signaling or a seat
@@ -91,11 +92,12 @@ export function socialPanel({modal,login,join,create,pause,art,cost}){
     return `<div class="social-row" data-room="${room.code}">
       <span class="social-map" data-map="${level.id}"></span>
       <div class="social-info"><strong>${level.name} <em>#${room.code}</em></strong>
-      <small>${room.rounds} 局 · 判定 ${esc(room.host??'交接中')}</small></div>
+      <small>${room.rounds} 局 · ${room.waiting?'等待中 · 房主':'对战中 · 判定'} ${esc(room.host??'交接中')}</small></div>
       <span class="room-size">${room.humans}<small> / 10</small></span>${joinButton(room,'加入')}</div>`
   }
   function friendRow({username,nickname,relation,status,room}){
-    const label=relation==='friend'?statuses[status]+(room?' · '+getMap(room.mapId).name+' #'+room.code:''):
+    const state=status==='playing'&&room?.waiting?'等待开局':statuses[status]
+    const label=relation==='friend'?state+(room?' · '+getMap(room.mapId).name+' #'+room.code:''):
       relation==='incoming'?'想加你为好友':'等待对方确认'
     let actions
     if(relation==='incoming')actions=button('accept','接受','join')+button('decline','拒绝')
@@ -154,7 +156,7 @@ export function socialPanel({modal,login,join,create,pause,art,cost}){
     const search=next==='rooms'
     const tabs=!inGame?'<div class="social-tabs">'+button('rooms','搜索战局',search?'selected':'')+
       button('friends','好友',search?'':'selected')+button('create','＋ 创建战局','create')+'</div>':''
-    const placeholder=search?'搜索地图、判定玩家或房间码':'输入好友的登录用户名'
+    const placeholder=search?'搜索地图、房主或房间码':'输入好友的登录用户名'
     modal('social',inGame?'战局好友':'联机大厅',`<div id="social">${tabs}
       <form id="socialForm"><input id="socialInput" maxlength="24" aria-label="${placeholder}" placeholder="${placeholder}" autocomplete="off" spellcheck="false">
       <button type="submit">${search?'按码加入':'添加好友'}</button></form>

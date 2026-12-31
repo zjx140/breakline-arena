@@ -103,7 +103,7 @@ const state=p=>p.evaluate(()=>window.peerStatus())
 const wait=(p,fn,data)=>p.waitForFunction(fn,data,{timeout:22000})
 const pause=ms=>new Promise(done=>setTimeout(done,ms))
 const signals=new Set()
-async function join(i,context,expected={}){
+async function join(i,context,expected={},assembling=false){
   context??=await browser.newContext({viewport:viewport??{width:full?540:880,height:full?340:550}})
   const p=await context.newPage()
   p.on('pageerror',e=>{errors.push(e.message);console.error('Page',i,e.message.slice(0,160))})
@@ -112,7 +112,7 @@ async function join(i,context,expected={}){
     for(const type of ['framesent','framereceived'])ws.on(type,({payload})=>{
       const msg=JSON.parse(payload)
       signals.add(msg.type)
-      if(!['hello','welcome','peers','offer','answer','ice','dial','lead','standbys','alive','away','exit','done'].includes(msg.type)||
+      if(!['hello','welcome','peers','offer','answer','ice','dial','lead','standbys','alive','away','exit','done','launch'].includes(msg.type)||
         /"(players|score|wallet|projectiles|damage|streak|input|balance|charges|events|journal|receipts|handover|price|yaw)":/.test(payload))
         errors.push('Non-signalling packet '+msg.type)
     })
@@ -145,6 +145,18 @@ async function join(i,context,expected={}){
   }else await p.setContent(pageText)
   if(beforeJoin)await beforeJoin(p,i)
   await p.click('#start')
+  if(assembling){
+    await p.waitForSelector('#waitingRoom:visible,#game:visible')
+    pages.push(p)
+    return p
+  }
+  await p.waitForSelector('#startRoom:visible,#game:visible')
+  if(await p.isVisible('#startRoom'))await p.click('#startRoom')
+  await verifySeat(p,i,expected)
+  pages.push(p)
+  return p
+}
+async function verifySeat(p,i,expected={}){
   await p.waitForSelector('#game:visible').catch(async e=>{
     console.error('Join failed',i,JSON.stringify(await state(p)).slice(0,420))
     throw e
@@ -154,9 +166,7 @@ async function join(i,context,expected={}){
   assert.equal(first.id,expected.id??identities[i])
   assert.equal(first.wallet,expected.balance??13000)
   if(!expected.settled)assert.equal(first.records,null)
-  pages.push(p)
   console.log('Direct peer',i,'seat',first.id,'referee',first.referee)
-  return p
 }
 const summary=async(label)=>{
   const states=await all(state)
@@ -180,7 +190,9 @@ const forbidden=/"(inputs|loot|nextEffect|restocks|recoilX|positions|yaw|pitch|a
 try{
   await boot()
   browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
-  for(let i=0;i<count;i++)await join(i)
+  for(let i=0;i<count;i++)await join(i,undefined,{},true)
+  if(count<10)await pages[0].click('#startRoom')
+  await Promise.all(pages.map((p,i)=>verifySeat(p,i)))
   await connected()
   await exercise({pages,all,active,connected,summary,state,join,signals,errors,wait,boot,stop,record,forbidden,pause,storage,origin:()=>('http://127.0.0.1:'+port),browser})
   if(!accounts)assert.deepEqual(await readdir(storage),[])

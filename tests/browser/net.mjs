@@ -44,18 +44,23 @@ async function join(name,quiet=false) {
  await p.click('[data-action=confirm]')
  assert.equal(await p.textContent('#mapName'),quiet?'白昼港':'赤岩峡谷')
  await p.click('#start')
+ await p.waitForSelector('#waitingRoom:visible')
+ return p
+}
+async function verify(p,quiet=false){
  await p.waitForSelector('#game:visible')
  await p.waitForTimeout(650)
  assert.equal(await p.getAttribute('#game','data-map'),'canyon')
  assert.match(await p.textContent('#location'),/赤岩峡谷/)
  assert.equal(await p.textContent('#armorName'),quiet?'超轻甲':'堡垒甲')
  assert.equal(await p.textContent('#armor'),quiet?'20':'80')
- console.log(name,await p.textContent('#location'),await p.textContent('#time'))
- return p
+ console.log(await p.textContent('#nickname'),await p.textContent('#location'),await p.textContent('#time'))
 }
 try{
  const a=await join('曙光')
  const p=await join('日落',true)
+ await a.click('#startRoom')
+ await Promise.all([verify(a),verify(p,true)])
  assert.equal(await a.textContent('#itemDamage'),'伤害 36')
  assert.equal(await p.textContent('#modList'),'消音 · 流光')
  assert.equal(await p.textContent('#itemDamage'),'伤害 32')
