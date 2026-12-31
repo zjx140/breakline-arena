@@ -26,6 +26,7 @@ try{
     if(test.status!==0)throw Error('云端测试未通过 '+args[0])
   }
   run('tests/browser/online.mjs','--cluster')
+  run('tests/browser/mesh-gate.mjs','--cluster')
   run('tests/browser/online.mjs','--cluster','--rollover')
   run('tests/browser/accounts.mjs','--cluster','--full')
 }finally{docker('stop','--timeout','3',id)}

@@ -1,6 +1,7 @@
 import {createHash,randomBytes} from 'node:crypto'
 import {REJOIN_SECONDS,ROOM_SIZE,ROOM_WAIT_MS} from './rules.js'
 import {protocol,stunUrl,directDescription,directCandidate} from './direct.js'
+import {sameRoster} from './mesh-gate.js'
 
 const token=()=>randomBytes(16).toString('hex')
 const valid=value=>typeof value==='string'&&/^[0-9a-f]{32}$/.test(value)
@@ -36,6 +37,7 @@ export class SignalRooms{
     const waiting=remaining(room)>0
     return {code:room.code,listing:room.listing,mapId:room.details?.mapId,rounds:room.details?.rounds,
       host:room.peers.get(room.leader)?.nickname,humans:room.peers.size,waiting,
+      ...(!waiting&&!room.started?{connecting:true}:{}),
       free:waiting?Math.max(0,ROOM_SIZE-used):Number(!!this.hold(room,key))}
   }
   presence(key,account){
@@ -87,7 +89,10 @@ export class SignalRooms{
         if(m.type==='launch'){
           // No gameplay goes through the directory. The current referee
           // closes admission, including when all sockets have parked.
-          if(ws.id!==room.leader||m.term!==room.term||room.started)return
+          if(ws.id!==room.leader||m.term!==room.term)return
+          // Admission and sealing share the same transaction. A player
+          // joining while the host sleeps must take part in the check.
+          if(room.started||!sameRoster(m.ids,room.peers))return this.roster(room)
           room.started=true
           // A player absent at launch never spawned or paid an entry fee.
           for(const [key,hold] of this.holds)if(hold.room===room)this.holds.delete(key)
@@ -219,7 +224,7 @@ export class SignalRooms{
     }
     const network=this.authority?{protocol,stun:this.network.stun,renewAfter:this.network.renewAfter,
       parkAfter:this.network.parkAfter,continued,nickname:ws.nickname}:{}
-    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term,...network,waitMs:remaining(room),
+    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term,...network,waitMs:remaining(room),started:room.started,
       paid:grant?.paid?.length?grant.paid:undefined})
     this.roster(room,id)
   }

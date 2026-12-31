@@ -9,7 +9,7 @@ import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
 import {resetStreaks} from './streak.js'
 import {RESPAWN,REJOIN_SECONDS} from './rules.js'
 import {RoomLink} from './room-link.js'
-import {showWaitingRoom} from './waiting-room.js'
+import {showWaitingRoom,joiningMeter,showConnectionProgress} from './waiting-room.js'
 import {randomId} from './peer-mesh.js'
 import {scorecard} from './settlement.js'
 import {getMap} from './maps.js'
@@ -272,12 +272,18 @@ function start(replay,{cheap=false,authorized=false,target}={}){
     mapId:getMap(replay?.mapId??s.mapId).id,bonusRule:replay?.bonusRule??s.bonusRule,roundCount:replay?.roundCount??s.roundCount}
   if(lobby.mode){
     waiting=true
-    modal('joining','正在建立 P2P 直连','<p>房间 #'+lobby.room+' · 正在与判定玩家协商连接，最多等待 18 秒。</p><button class="plain" data-action="close">取消</button>',{close:leave})
+    modal('joining','正在建立 P2P 直连','<p id="joinHint">房间 #'+lobby.room+' · 正在获取房间名单，等待全员直连。</p>'+
+      joiningMeter()+'<button class="plain" data-action="close">取消</button>',{close:leave})
     const account=cloud.user?.id
     roomLink=new RoomLink({...(centered?{account,listed:s.listed===true,...target}:{playerKey:playerId()}),...config,returning,affordable:bill.total<=bank.balance},{
       socket:ws=>{socket=ws},
       settle:centered?result=>enqueueReceipt(account,result):undefined,
       receive:data=>receiveRoom(data,replay,target),
+      connecting:showConnectionProgress,
+      retrying:message=>{
+        if($('joinHint'))$('joinHint').textContent=message
+        toast(message)
+      },
       waiting:data=>{
         if($('waitingRoom').hidden){
           closeDialog()
@@ -320,7 +326,7 @@ function reconnecting(){
   $('toast').hidden=true
   modal('rejoin','正在恢复连接',
     '<div class="rejoin-line" role="status"><strong>房间 #'+lobby.room+'</strong>'+
-    '<span>自动重试剩余 <b id="rejoinSeconds">'+REJOIN_SECONDS+'</b> 秒</span></div>'+
+    '<span>自动重试剩余 <b id="rejoinSeconds">'+REJOIN_SECONDS+'</b> 秒</span></div>'+joiningMeter()+
     '<p>正在连接在线队员。判定玩家掉线时，其他玩家会自动接管战局。</p>'+
     '<p>请保持页面开启。若所有玩家都关闭了游戏，未结算进度将无法恢复。</p>'+
     '<button class="plain" data-action="home">退出对局</button>',{home:leave},false,false)

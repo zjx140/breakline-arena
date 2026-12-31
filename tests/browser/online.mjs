@@ -139,6 +139,10 @@ try{
     await b.waitForFunction(()=>document.getElementById('toast').textContent.includes('无法与判定玩家直连'),null,{timeout:30000})
     for(const p of [b,c])assert.ok(await p.isHidden('#game'))
     assert.equal(await b.evaluate(()=>window.directStats.deltas),0)
+    assert.ok(await b.isVisible('#joinProgress'))
+    assert.ok(await a.isDisabled('#startRoom'))
+    await b.click('[data-action="close"]')
+    await a.waitForSelector('#startRoom:enabled')
     assert.deepEqual(errors,[])
     console.log('Both blocked ICE and missing WebRTC fail closed without a relay')
   }else{

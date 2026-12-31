@@ -64,10 +64,15 @@
         <div class="wait-rules"><i data-icon="pin"></i><b id="waitMap"></b><span id="waitRules"></span></div>
       </div>
       <div class="wait-clock">
-        <span><i data-icon="timer"></i>自动开始</span>
+        <span><i data-icon="timer"></i><span id="waitTimeLabel">入场倒计时</span></span>
         <strong id="waitTime" role="timer" aria-label="开局倒计时">03:00</strong>
       </div>
       <div class="wait-progress" aria-hidden="true"><div id="waitProgress"></div></div>
+    </div>
+    <div id="meshStatus" class="connection-meter">
+      <span id="meshLabel">正在建立直连</span>
+      <progress id="meshProgress" aria-label="全房 P2P 直连进度"></progress>
+      <b id="meshCount" role="status"></b>
     </div>
     <div class="wait-teams">
       <div class="wait-team">
@@ -82,7 +87,7 @@
     <div class="wait-actions">
       <div>
         <div class="wait-headcount" role="status"><i data-icon="lan"></i>已加入 <b id="waitCount"></b></div>
-        <p>满 10 人或倒计时结束自动开始，空位由 AI 补齐。</p>
+        <p id="waitNotice">全员直连后，满 10 人或倒计时结束自动开始。</p>
       </div>
       <button type="button" id="startRoom" class="cta" hidden><i data-icon="play"></i><strong>立即开始</strong><span class="stripes"></span></button>
       <div id="waitForHost" hidden>房主可提前开始</div>

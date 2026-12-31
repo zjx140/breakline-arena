@@ -9,6 +9,8 @@
     "test:online": "node --test tests/social.test.js tests/accounts-http.test.js && node tests/browser/online.mjs",
     "test:waiting": "node tests/browser/waiting-room.mjs",
     "test:waiting:timeout": "node tests/browser/waiting-room.mjs --timeout",
+    "test:mesh": "node tests/browser/mesh-gate.mjs && node tests/browser/mesh-gate.mjs --full",
+    "test:mesh:timeout": "node tests/browser/mesh-gate.mjs --timeout",
     "test:cloud": "npm run build:cloud && node scripts/test-cloud.mjs",
     "measure:cloud": "node scripts/measure-cloud.mjs",
     "test:direct": "node --test tests/peer-codec.test.js tests/social.test.js && node tests/browser/online.mjs --blocked",

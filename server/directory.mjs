@@ -1,5 +1,6 @@
 import {EventEmitter} from 'node:events'
 import {SignalRooms} from '../src/signalling.js'
+import {sameRoster} from '../src/mesh-gate.js'
 import {grants} from './settlement.mjs'
 import {token,digest,requireValue as check} from './accounts.mjs'
 import {InstanceBus} from './bus.mjs'
@@ -91,6 +92,7 @@ export class Directory{
   }
   async change(socket,m){
     const db=this.db
+    let launched=false
     await db.transaction(async()=>{
       const changes=new Map(),leaders=new Set()
       const send=(peer,action)=>{
@@ -124,6 +126,7 @@ export class Directory{
           if(socket.account)check(p.account.id===socket.account.id,'不是本人的席位',403)
           if(m)p.emit('message',JSON.stringify(m))
           else hub.remove(p)
+          if(m?.type==='launch')launched=!!p.room?.started&&sameRoster(m.ids,p.room.peers)
         }
         if(!p?.room)await db.run('DELETE FROM arena_nodes WHERE id=?',socket.pin)
       }
@@ -137,6 +140,7 @@ export class Directory{
         await this.bus.publish(node,{rooms:local,actions},true)
       }
     })
+    return launched
   }
   receive({rooms,actions}){
     if(rooms){
@@ -180,7 +184,7 @@ export class Directory{
       ) RETURNING 1 AS live`,now+parkedLifetime,pin,now,pin,id,epoch,epoch)
     return !!row
   }
-  async seat(user,secret,{lease,action,epoch,term}){
+  async seat(user,secret,{lease,action,epoch,term,ids}){
     check(typeof lease==='string'&&/^[0-9a-f]{32}$/.test(lease))
     const pin=seatPin(digest(secret),lease)
     if(action==='keep'){
@@ -188,9 +192,9 @@ export class Directory{
       return {live:await this.extend(user.id,pin,epoch)}
     }
     check(['exit','away','done','launch'].includes(action))
-    if(action==='launch')check(Number.isSafeInteger(term)&&term>0)
-    await this.change({pin,account:user},{type:action,term})
-    return {ok:true}
+    if(action==='launch')check(Number.isSafeInteger(term)&&term>0&&Array.isArray(ids))
+    const launched=await this.change({pin,account:user},{type:action,term,ids})
+    return {ok:action!=='launch'||launched}
   }
   async park(ws,epoch){
     const room=ws.route?.room

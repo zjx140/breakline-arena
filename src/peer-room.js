@@ -197,7 +197,10 @@ export class PeerRoom{
     const h=frame.handover={
       members:Array.from(this.members,([key,m])=>[key,m.id,Math.max(0,m.until-now)])
     }
-    if(this.waiting)h.waitMs=Math.max(0,Math.ceil(this.waitUntil-now))
+    if(this.waiting){
+      h.waitMs=Math.max(0,Math.ceil(this.waitUntil-now))
+      if(this.gate)h.gate=this.gate
+    }
     if(transport.standbys)h.plan=transport.standbys(h.members,frame.frame,now)
     // Stable loadouts and settled scorecards can dwarf the live packet in
     // a long series. Refresh them on changes, new links and skipped frames.

@@ -5,6 +5,17 @@ export function observeChannels(testNat=false){
   const channels=new Set()
   window.openChannelCount=()=>channels.size
   const count=window.directStats={bytes:0,keyframes:0,deltas:0,controls:0,resync:0,text:0,channels:0,stun:0,turn:0}
+  // Capture the first transition, even if the test driver is still
+  // waiting for connections and would otherwise miss an early start.
+  window.addEventListener('DOMContentLoaded',()=>{
+    const game=document.getElementById('game')
+    if(!game)return
+    new MutationObserver(()=>{
+      if(game.hidden||count.entry)return
+      const progress=document.getElementById('meshProgress')
+      count.entry={links:channels.size,done:progress?.value,total:progress?.max}
+    }).observe(game,{attributes:true,attributeFilter:['hidden']})
+  })
   const open=RTCPeerConnection.prototype.createDataChannel
   RTCPeerConnection.prototype.createDataChannel=function(...args){
     // For the private NAT lab only, use the binding service on its own

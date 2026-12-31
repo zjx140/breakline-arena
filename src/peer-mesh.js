@@ -59,7 +59,8 @@ export class PeerMesh{
         }
         if(m.renewAfter)this.renew=setTimeout(()=>this.connect(true),m.renewAfter)
         this.parkAfter=m.parkAfter
-        this.launchTerm=null
+        this.pendingLaunch=null
+        this.inGame=!!m.started
         this.stableSince=0
         this.id=m.id
         this.game=m.game
@@ -79,10 +80,11 @@ export class PeerMesh{
         if(m.epoch!==this.epoch||!this.stable())return this.wake()
         // The socket can retire while a manual launch is in flight.
         // Confirm the idempotent transition using the new seat lease.
-        if(this.launchTerm)this.launch(this.launchTerm)
+        if(this.pendingLaunch)this.launch(this.pendingLaunch.term,this.pendingLaunch.ids)
         this.keepSeat(time()+(m.delay??m.interval))
       }else if(m.type==='peers'){
-        if(m.started||m.leader!==this.id)this.launchTerm=null
+        this.inGame=!!m.started
+        if(m.started||m.leader!==this.id)this.pendingLaunch=null
         if(m.epoch!==this.epoch){
           this.notifySleeping()
           this.epoch=m.epoch
@@ -174,15 +176,20 @@ export class PeerMesh{
     if(this.ws?.readyState===1)this.ws.send(JSON.stringify(msg))
   }
   declare(term){this.signal({type:'lead',term})}
-  launch(term){
+  launch(term,ids){
     const seat=this.parked
     if(!seat){
-      this.launchTerm=term
-      return this.signal({type:'launch',term})
+      this.pendingLaunch={term,ids}
+      return this.signal({type:'launch',term,ids})
     }
-    this.launchTerm=null
+    this.pendingLaunch=null
     // Keep a steady mesh asleep when the host starts the match.
-    void api('seat',{lease:seat.lease,action:'launch',term},this.config.account).catch(()=>{
+    void api('seat',{lease:seat.lease,action:'launch',term,ids},this.config.account).then(status=>{
+      if(this.parked!==seat)return
+      if(!status.ok)return this.wake(true)
+      this.inGame=true
+      this.events.locked(term)
+    }).catch(()=>{
       if(this.parked===seat)this.wake()
     })
   }
@@ -199,6 +206,7 @@ export class PeerMesh{
       else this.signal(msg)
     }
     pc.onconnectionstatechange=()=>{
+      if(pc.connectionState!=='connected')link.proof=link.challenge=null
       if(pc.connectionState==='failed')this.remove(id,key)
       if(pc.connectionState==='closed')this.remove(id,key)
     }
@@ -220,6 +228,15 @@ export class PeerMesh{
             link.resynced=link.last
             link.sent=null
             this.events.resync?.(id)
+          }
+        }else if(msg?.value?.type==='pathCheck'){
+          const {nonce}=msg.value
+          if(typeof nonce==='string'&&/^[0-9a-f]{32}$/.test(nonce))this.send(id,{type:'pathReply',nonce})
+        }else if(msg?.value?.type==='pathReply'){
+          const ping=link.challenge
+          if(ping&&ping.nonce===msg.value.nonce&&link.last-ping.time<3000){
+            link.proof={round:ping.round,time:link.last}
+            link.challenge=null
           }
         }else if(msg?.value?.type==='signalWake'){
           // A hint can only resume our own signaling. The center checks
@@ -281,6 +298,20 @@ export class PeerMesh{
     if(m.type==='offer')await this.description(link,await pc.createAnswer())
   }
   has(id){return this.links.get(id)?.dc.readyState==='open'}
+  // Check that the remote game actually reads and answers on this channel.
+  // A stale echo or one from a replaced channel cannot validate a new round.
+  path(id,round,now=time()){
+    const link=this.links.get(id)
+    if(!link?.open||!this.has(id)||link.pc.connectionState!=='connected'||now-link.last>2500)return null
+    const valid=link.proof?.round===round&&now-link.proof.time<4000
+    if((!valid||now-link.proof.time>=2000)&&
+       (link.challenge?.round!==round||now-link.challenge.time>=3000)){
+      const nonce=randomId()
+      link.challenge={nonce,round,time:now}
+      if(!this.send(id,{type:'pathCheck',nonce}))return null
+    }
+    return valid?link.key:null
+  }
   buffered(id){return this.links.get(id)?.dc.bufferedAmount??0}
   get transport(){
     return [...this.links.values()].some(l=>l.open)?'P2P 直连':'等待玩家'

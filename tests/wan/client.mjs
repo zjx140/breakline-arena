@@ -140,6 +140,10 @@ try{
     await page.click('#startRoom')
   }
   await page.waitForSelector('#game:visible',{timeout:130000})
+  const entry=await page.evaluate(()=>window.directStats.entry)
+  const required=seats*(seats-1)/2
+  assert.deepEqual(entry,{links:seats-1,done:required,total:required})
+  console.log(role,'first gameplay frame',JSON.stringify(entry))
   if(!multi)await page.waitForFunction(()=>document.getElementById('peerRole').textContent.includes('第一备用'),null,{timeout:85000})
   await page.waitForTimeout(1000)
   await page.keyboard.down('w')

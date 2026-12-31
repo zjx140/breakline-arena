@@ -8,7 +8,7 @@ const statuses={offline:'离线',online:'在线',playing:'对战中',same:'同�
 const messages={request:'已发送好友申请',accept:'已成为好友',decline:'已拒绝申请',cancel:'已撤回申请',remove:'已移除好友'}
 const button=(command,label,style='')=>`<button type="button" class="${style}" data-social="${command}">${label}</button>`
 const joinButton=(room,text)=>room.free?button('join',room.waiting===false?'返回战局':text,'join'):
-  '<span class="full">'+(room.waiting===false?'已开局':'暂无空位')+'</span>'
+  '<span class="full">'+(room.connecting?'入场已截止':room.waiting===false?'已开局':'暂无空位')+'</span>'
 const empty=text=>'<p class="social-empty">'+text+'</p>'
 
 // An active game already proves presence through signaling or a seat
@@ -92,11 +92,11 @@ export function socialPanel({modal,login,join,create,pause,art,cost}){
     return `<div class="social-row" data-room="${room.code}">
       <span class="social-map" data-map="${level.id}"></span>
       <div class="social-info"><strong>${level.name} <em>#${room.code}</em></strong>
-      <small>${room.rounds} 局 · ${room.waiting?'等待中 · 房主':'对战中 · 判定'} ${esc(room.host??'交接中')}</small></div>
+      <small>${room.rounds} 局 · ${room.waiting?'等待中 · 房主':room.connecting?'等待直连 · 房主':'对战中 · 判定'} ${esc(room.host??'交接中')}</small></div>
       <span class="room-size">${room.humans}<small> / 10</small></span>${joinButton(room,'加入')}</div>`
   }
   function friendRow({username,nickname,relation,status,room}){
-    const state=status==='playing'&&room?.waiting?'等待开局':statuses[status]
+    const state=status==='playing'&&room?.connecting?'等待直连':status==='playing'&&room?.waiting?'等待开局':statuses[status]
     const label=relation==='friend'?state+(room?' · '+getMap(room.mapId).name+' #'+room.code:''):
       relation==='incoming'?'想加你为好友':'等待对方确认'
     let actions
