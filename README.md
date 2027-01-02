@@ -10,7 +10,9 @@ Three.js 第一人称 5 对 5 团队死斗，共十五张地图。每场可选 1
 
 **自行开服**　管理云端版本请看[云端部署说明](./DEPLOY.md#固定公网入口)。若需要独立测试，也可以在本机运行[临时公网试玩](./DEPLOY.md#临时公网试玩)。
 
-**联机玩家**　打开管理员提供的 HTTPS 游戏网址，在大厅注册或登录，选择「搜索战局」或「好友」。只需浏览器，详见[联机步骤](#登录与联机组局)。旧版 [v2.0.0-accounts.3 预发布包](https://github.com/zjx140/breakline-arena/releases/tag/v2.0.0-accounts.3) 不包含这些新功能。
+**Windows 客户端**　[下载安装包](https://github.com/zjx140/breakline-arena/releases/download/v2.0.0-accounts.5/BREAKLINE-WebView2-Setup-Win64-2.0.0-accounts.5.exe) 或 [下载便携版](https://github.com/zjx140/breakline-arena/releases/download/v2.0.0-accounts.5/BREAKLINE-WebView2-Portable-Win64-2.0.0-accounts.5.zip)。运行 `BREAKLINE.exe`，点击「在线联机」填写可信的 HTTPS 游戏站点，或选择「离线人机」。独立的 WebView2 窗口不加载个人浏览器扩展，按 F11 切换全屏。首次使用需在客户端重新登录。详见[客户端说明](./desktop/README.md)。
+
+**浏览器玩家**　打开管理员提供的 HTTPS 游戏网址，在大厅注册或登录，选择「搜索战局」或「好友」。与打开同一站点的 Windows 客户端可以一起游玩，详见[联机步骤](#登录与联机组局)。
 
 **服务器管理员**　在独立电脑上按[中心服务部署说明](./DEPLOY.md)启动一个服务。可选择 Windows x64 免安装服务端、Node.js 或 Docker Compose。使用源码在本机试运行时，先执行 `npm ci` 和 `npm start`，再访问 [本机大厅](http://127.0.0.1:5173)。
 

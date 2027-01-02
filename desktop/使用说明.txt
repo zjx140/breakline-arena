@@ -1,0 +1,28 @@
+越界行动 BREAKLINE  /  Windows x64 客户端  /  v2.0.0-accounts.5
+
+开始游戏
+完整解压便携版或安装后运行 BREAKLINE.exe。请将游戏文件和三个 DLL 保留在同一目录。
+在 Windows 10 或 11 x64 上使用 .NET Framework 4.8、支持 WebGL 2 的显卡驱动和新版 Microsoft Edge WebView2 运行时。
+如缺少运行时，请在微软网站选择 Evergreen Bootstrapper 或 x64 独立安装程序。
+https://developer.microsoft.com/microsoft-edge/webview2/#download-section
+
+在线联机
+点「在线联机」，首次使用时输入房主提供的 HTTPS 根网址，例如 https://play.example.com。
+只使用你信任的游戏服务器。保存后客户端会直接载入该站点的最新游戏内容。下次点击即可连接。
+从上一版升级会沿用已保存的服务器网址。在首页点击「修改网址」可以更换或忘记它。
+请在客户端里重新登录原有账号。联机金币、好友和战绩仍由原服务器管理。
+不要将账号密码或带登录凭据的链接填在网址栏中。使用公共电脑时请先在游戏内退出登录。
+「忘记网址」只清除入口，不能代替退出账号。联机与离线、不同站点分别保存数据。
+
+离线人机
+点击「离线人机」即可在客户端中打开随包提供的游戏，无需联机或注册。
+客户端使用独立的 WebView2 数据目录，关闭浏览器扩展。原浏览器的 Cookie、本机离线战绩和游戏设置不会自动转入。
+F11 可切换全屏。进入战局后点击画面锁定鼠标，按 Esc 释放鼠标或按 P 暂停。
+关闭游戏窗口即可回到客户端首页，进行中的战局会先请求确认。退出未完成的战局可能失去本局进度。
+
+安装和卸载
+安装版和便携版共用当前 Windows 用户的 %LOCALAPPDATA%\BREAKLINE\Player 目录。
+server.txt 存放保存的网址，WebView2 子目录保存客户端的站点数据和离线存档。
+卸载程序保留上述数据。请勿分享整个数据目录，或在程序运行期间移动其中的文件。
+安装版玩家请先关闭客户端再升级。便携版请解压到独立目录，避免混用不同版本的 DLL。
+Microsoft WebView2 SDK 的授权和声明见 WebView2-LICENSE.txt 与 WebView2-NOTICE.txt。
