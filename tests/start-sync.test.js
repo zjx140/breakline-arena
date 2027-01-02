@@ -95,6 +95,21 @@ test('replacing one browser clears its samples and invalidates a scheduled start
   for(const id of ['a','b'])sync.confirm(id,'round','same',initial.serial,true)
   assert.equal(sync.update(4700,'new').confirmed,false)
 })
+test('a single long stall is replaced before setting the start margin',()=>{
+  const sync=new StartSync('host',['host','guest'],'round')
+  function reply(t,delay){
+    sync.probe(t,()=>t)
+    const {seq}=sync.clocks.get('guest').pending
+    sync.echo('guest',{seq,received:t+delay/2,replied:t+delay/2,round:'round'},t+delay)
+  }
+  reply(0,3000)
+  reply(3100,40)
+  reply(3300,50)
+  assert.equal(sync.update(3390,'ticket'),undefined)
+  reply(3500,42)
+  assert.equal(sync.update(3600,'ticket').targets[0],6100)
+})
+
 test('late proposals and missed commit receipts roll forward rather than releasing the referee',()=>{
   const sync=calibration()
   const first=sync.update(3100,'same')

@@ -17,6 +17,21 @@ assert.match(origin,/^https:\/\/[a-z0-9.-]+$/i)
 assert.match(code,/^[A-Z0-9]{8}$/)
 console.log(role,networkInterfaces().eth0.find(a=>a.family==='IPv4').cidr)
 const first=role==='first',name=multi?'网测'+index:first?'网测甲':'网测乙'
+// All simulated LANs share the Docker host's monotonic clock. Separate
+// Chromium processes can capture different wall-clock offsets at startup.
+// Map each browser's observations onto the host clock using the fastest
+// local round trip. This is test instrumentation, never part of gameplay.
+async function hostClock(page){
+  let best={rtt:Infinity}
+  const now=()=>Number(process.hrtime.bigint())/1e6
+  for(let i=0;i<12;i++){
+    const before=now()
+    const stamp=await page.evaluate(()=>performance.timeOrigin+performance.now())
+    const after=now()
+    if(after-before<best.rtt)best={rtt:after-before,offset:(before+after)/2-stamp}
+  }
+  return best
+}
 if(index>1)await wait((index-2)*1300)
 const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,
   args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']})
@@ -142,6 +157,8 @@ try{
   const required=seats*(seats-1)/2
   assert.deepEqual(entry,{links:seats-1,done:required,total:required})
   console.log(role,'first gameplay frame',JSON.stringify(entry))
+  await page.waitForFunction(()=>Number.isFinite(window.directStats.drawnAt))
+  const clock=multi?await hostClock(page):{rtt:0,offset:0}
   if(!multi)await page.waitForFunction(()=>document.getElementById('peerRole').textContent.includes('第一备用'),null,{timeout:85000})
   await page.waitForTimeout(1000)
   await page.keyboard.down('w')
@@ -237,7 +254,8 @@ try{
   const downloaded=(await Promise.all(downloads)).reduce((a,b)=>a+b,(await response.body()).byteLength)
   console.log('QA_RESULT '+JSON.stringify({role,index,seats,pairs:pairs.length,game:match.id,score:match.rounds.map(r=>r.score),
     entryMs,returnMs,recovered,parkSizes,calls,downloaded,seconds:match.rounds[0].duration,
-    entryAt:stats.entryAt,frameAt:stats.frameAt,drawnAt:stats.drawnAt,early:stats.early,videoFrames:stats.videoFrames,
+    entryAt:stats.entryAt+clock.offset,frameAt:stats.frameAt+clock.offset,drawnAt:stats.drawnAt+clock.offset,
+    clockRtt:clock.rtt,early:stats.early,videoFrames:stats.videoFrames,
     humans:match.rounds[0].players.filter(p=>!p.bot&&!p.standIn).length,bytes:stats.bytes,
     delta:stats.deltas,keyframes:stats.keyframes,continued,parked,leases,polls,historyReads,signalBytes,mapped,balance:wallet.balance}))
   await fresh.close()

@@ -80,9 +80,10 @@ try{
       if(recover)assert.ok(completed.every(v=>v.recovered&&v.parkSizes.filter(n=>n===seats).length>=2))
       const total=field=>completed.reduce((n,x)=>n+x[field],0)
       const spread=field=>Math.round((Math.max(...completed.map(c=>c[field]))-Math.min(...completed.map(c=>c[field])))*10)/10
-      assert.ok(completed.every(p=>p.early===0&&Number.isFinite(p.entryAt)))
+      assert.ok(completed.every(p=>p.early===0&&[p.entryAt,p.frameAt,p.drawnAt,p.clockRtt].every(Number.isFinite)))
       console.log('PASS',JSON.stringify({players:seats,links:total('pairs')/2,score:completed[0].score,
         entrySpreadMs:spread('entryAt'),frameSpreadMs:spread('frameAt'),drawSpreadMs:spread('drawnAt'),
+        maxClockRttMs:Math.ceil(Math.max(...completed.map(p=>p.clockRtt))*10)/10,
         videoClients:completed.filter(p=>p.videoFrames>0).length,
         seconds:completed[0].seconds,recover,ended:new Date().toISOString(),
         lastEntryMs:completed.find(v=>v.index===seats).entryMs,returnMs:completed.find(v=>v.index===seats).returnMs,

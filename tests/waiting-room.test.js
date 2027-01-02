@@ -107,6 +107,28 @@ test('manual start only seals the roster, the referee cannot play at button time
   assert.equal(clocks(),0)
 })
 
+test('latency sampling waits for both the local map and the last peer readiness receipt',async()=>{
+  const {link,seal}=assembly(['host','two'])
+  let finish
+  const probes=[]
+  link.events.prepare=()=>new Promise(resolve=>{finish=resolve})
+  link.mesh.send=(_,msg)=>{if(msg.type==='syncPing')probes.push(msg);return true}
+  seal()
+  link.admit('two',{name:'Two'})
+  await flush()
+  report(link)
+  assert.equal(link.room.gate.done,1)
+  assert.equal(probes.length,0)
+  finish()
+  await new Promise(setImmediate)
+  link.updateWaiting(performance.now())
+  assert.equal(link.prepared,link.gate.round)
+  assert.equal(probes.length,0)
+  report(link)
+  assert.equal(probes.length,1)
+  assert.equal(link.room.sim.tickNumber,0)
+})
+
 test('ten central seats start loading without direct channels, even perfect paths still require sync',async()=>{
   const ids=['host',...Array.from({length:9},(_,i)=>String(i+1))]
   const {link,signals,clocks,worlds,waiting,seal}=assembly(ids)

@@ -42,6 +42,9 @@ export class StartSync{
     for(const [id,clock] of this.clocks){
       const samples=clock.samples.filter(s=>time-s.at<sampleLife).sort((a,b)=>a.rtt-b.rtt)
       if(samples.length<3)return
+      // Give an isolated stall two chances to be replaced before it can
+      // inflate the countdown. Consistently slow paths keep their margin.
+      if(samples.length<5&&samples[2].rtt>samples[0].rtt*2+120)return
       // Minimize scheduling jitter and discard a single outlier.
       const fast=samples.slice(0,3).sort((a,b)=>a.offset-b.offset)
       offsets.set(id,fast[1].offset)

@@ -413,17 +413,19 @@ export class RoomLink{
         force=true
       }
       const gate=this.gate
-      this.startSync.probe(time,(id,msg)=>{
-        if(!this.mesh.has(id))return
-        const sent=now()
-        if(this.mesh.send(id,msg))return sent
-      })
       gate.record(this.id,gate.round,this.paths(gate,time),time)
       const progress=gate.progress(time)
       const full=progress.done===progress.total&&sameRoster(gate.ids,room.cursors)&&sameRoster(gate.ids,this.mesh.roster)
       if(full)gate.ticket??=randomId()
       else gate.ticket=null
       const ready=full&&this.prepared===gate.round&&gate.acknowledged(this.id)
+      // Shader compilation blocks a browser's event loop. Start measuring
+      // round trips only after every player has drawn the spawn scene.
+      if(ready&&!this.startSync.plan?.confirmed)this.startSync.probe(time,(id,msg)=>{
+        if(!this.mesh.has(id))return
+        const sent=now()
+        if(this.mesh.send(id,msg))return sent
+      })
       const start=this.startSync.update(time,ready?gate.ticket:null)
       const previous=room.gate
       room.gate={...progress,ready:full,ticket:gate.ticket??undefined,start}
