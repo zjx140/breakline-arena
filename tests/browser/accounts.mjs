@@ -181,6 +181,10 @@ try{
     assert.equal(wallet.entries.filter(r=>r.kind==='discount').length,i)
   }
   console.log('center-test round one, 20% discount, one entry and separate team incomes passed')
+  await a.click('#roundReady')
+  await wait(b,()=>document.getElementById('roundReadyCount')?.textContent==='已确认 1 / 2')
+  assert.equal((await details(a)).round,1)
+  await b.click('#roundReady')
   await wait(a,()=>window.details().round===2)
   await stop()
   await a.evaluate(()=>window.endTestRound([0,1200]))

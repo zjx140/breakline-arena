@@ -31,7 +31,7 @@ for(const name of phaseName.length?phaseName:Object.keys(profiles)){
 function checkpoint(packet,actual){
   const h=packet.handover
   const expected={...packet,tickNumber:packet.tick,loadouts:h.loadouts,nextEffect:h.nextEffect,eventSeq:h.eventSeq,
-    reports:h.reports,opening:h.opening,books:h.books,supplies:{loot:packet.loot,stations:packet.stations,waiting:h.waiting,nextId:h.nextId}}
+    reports:h.reports,opening:h.opening,books:h.books,supplies:{loot:packet.loot,stations:packet.stations,waiting:h.waiting,nextId:h.nextId,recoveryIn:h.recoveryIn}}
   for(const [key,value] of Object.entries(actual)){
     if(key==='players')continue
     assert.deepEqual(value,expected[key],'Handover '+key)
@@ -106,7 +106,7 @@ function checkWallet(status,game,other,change){
   return {id,team,spent,earned,balance,amounts:series.rounds.map(r=>r.money.earned)}
 }
 async function exercise(ctx,name,params){
-  const {pages,active,all,summary,state,join,connected,errors,wait,boot,stop,forbidden,pause}=ctx
+  const {pages,active,all,summary,state,join,connected,confirmRound,errors,wait,boot,stop,forbidden,pause}=ctx
   const [a,b,c,d]=pages,context=a.context(),count=pages.length
   const start=await summary('ready'),game=start[0].game
   const opt=i=>({hz:params.hz[i],up:bySeat(params.up),down:bySeat(params.down),jitter:params.jitter,
@@ -224,7 +224,7 @@ async function exercise(ctx,name,params){
     assert.equal(r.records.entries.filter(e=>e.kind==='entry').length,1)
     assert.ok(!forbidden.test(JSON.stringify(r.records)))
   }
-  await all(p=>wait(p,()=>window.peerStatus().round===2))
+  await confirmRound(1)
   const next=await prepare(host,false)
   await click(returning)
   await all(p=>wait(p,x=>window.combatState().score[1]<x,next.score[1]))

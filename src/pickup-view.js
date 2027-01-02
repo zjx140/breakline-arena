@@ -5,6 +5,7 @@ import {getMap} from './maps.js'
 import {DROP_LIFE} from './supplies.js'
 import {along,tunnelAt} from './terrain.js'
 import {createLootModel} from './models.js'
+import {recoveryMark,drawRecoveryMark} from './recovery-mark.js'
 
 const mint=0x49ffaf, violet=0xd488ff, amber=0xffc44a, coral=0xff779c, pale=0xe7fffb
 const ink=0x10182b, navy=0x20324a, metal=0x4f6680
@@ -70,10 +71,55 @@ function moduleToken(id,mat){
   return b.finish(new T.Group(),mat).geometry
 }
 
+function recoveryModel(type,mat){
+  const b=batch(),accent=recoveryMark(type).color
+  if(type==='health'){
+    // Hinged trauma case with a raised handle and a high-contrast cross.
+    b.block(0,-.04,0,.82,.45,.34,ink)
+    b.block(0,-.04,0,.74,.51,.29,0x137957)
+    b.block(0,-.04,0,.77,.40,.36,0x20b966)
+    b.block(0,.304,0,.32,.057,.086,navy)
+    for(const s of [-1,1]){
+      b.block(s*.14,.253,0,.055,.11,.08,navy)
+      b.block(s*.285,.162,0,.084,.12,.39,metal)
+      b.block(s*.285,.17,.201,.062,.038,.022,accent)
+      b.block(s*.375,-.224,0,.10,.102,.375,navy)
+      b.block(s*.413,-.02,0,.028,.163,.19,accent)
+    }
+    b.block(0,-.035,.188,.418,.376,.04,0x093c37)
+    b.block(0,-.035,.214,.108,.310,.022,pale)
+    b.block(0,-.035,.214,.31,.108,.024,pale)
+    for(const x of [-.275,.275])b.block(x,-.067,.191,.065,.146,.025,accent)
+  }else{
+    // Shoulder loops, side buckles and overlapping ballistic plates.
+    b.block(0,-.06,0,.59,.52,.258,ink)
+    b.block(0,-.055,.087,.50,.47,.18,0x3269b8)
+    for(const s of [-1,1]){
+      b.bar(s*.15,.088,0,s*.226,.33,0,.134,navy,.27)
+      b.block(s*.221,.306,0,.145,.095,.286,accent)
+      b.block(s*.178,.191,.132,.109,.094,.043,metal)
+      b.block(s*.305,-.126,0,.103,.279,.23,metal)
+      for(const h of [-.054,-.191])b.block(s*.326,h,.02,.089,.064,.246,ink)
+      b.bar(s*.227,.099,.19,0,-.047,.19,.083,accent,.04)
+      b.bar(s*.216,-.012,.194,0,-.149,.194,.058,pale,.04)
+      b.bar(s*.204,-.124,.193,0,-.25,.193,.046,accent,.04)
+      b.block(s*.205,-.27,.156,.095,.089,.086,navy)
+    }
+  }
+  return b.finish(new T.Group(),mat).geometry
+}
+
 // Batch the rim, casing, side details and indicators once per style.
 function buildBase(type,mat){
   const b=batch(), color=type==='station'?mint:type==='map'?violet:amber
-  if(equipment[type]?.limited){
+  const mark=recoveryMark(type)
+  if(mark){
+    b.tube(0,.06,0,.47,.55,.104,ink,8)
+    b.tube(0,.116,0,.42,.47,.034,mark.color,8)
+    b.tube(0,.15,0,.35,.42,.038,navy,8)
+    ring(b,.644,.036,ink,.079)
+    ring(b,.644,.074,mark.color,.044,true)
+  }else if(equipment[type]?.limited){
     const hue=equipment[type].color
     b.tube(0,.061,0,.55,.59,.109,ink,16)
     b.tube(0,.133,0,.483,.543,.047,hue,16)
@@ -120,14 +166,17 @@ function signTexture(label,type){
   canvas.width=384;canvas.height=120
   const c=canvas.getContext('2d')
   const text=label||'弹药补给'
-  const color=equipment[type]?.color||(type==='station'?'#49ffaf':type==='mod'?'#ff779c':'#d488ff')
+  const mark=recoveryMark(type)
+  const color=mark?.color||equipment[type]?.color||(type==='station'?'#49ffaf':type==='mod'?'#ff779c':'#d488ff')
   c.beginPath()
   c.moveTo(9,6);c.lineTo(379,6);c.lineTo(360,89);c.lineTo(25,89);c.closePath()
   c.fillStyle='#091526';c.fill()
   c.lineWidth=6;c.strokeStyle=color;c.stroke()
   c.fillStyle=color
   c.beginPath();c.moveTo(166,94);c.lineTo(218,94);c.lineTo(192,118);c.fill()
-  if(type==='station'){
+  if(mark){
+    drawRecoveryMark(c,mark,66,47,29)
+  }else if(type==='station'){
     for(let i=0;i<3;i++) c.fillRect(39+19*i,26,12,42)
   }else if(type==='smoke'){
     for(const y of [31,46,61]){
@@ -187,9 +236,10 @@ export class PickupView {
     if(!this.bases.has(base))this.bases.set(base,buildBase(base,this.mat))
     group.add(new T.Mesh(this.bases.get(base),this.mat))
     let model,sign
-    if(type==='mod'){
-      const key='token:'+item.mod
-      if(!this.bases.has(key))this.bases.set(key,moduleToken(item.mod,this.mat))
+    const mark=recoveryMark(type)
+    if(mark||type==='mod'){
+      const key=mark?'recovery:'+type:'token:'+item.mod
+      if(!this.bases.has(key))this.bases.set(key,mark?recoveryModel(type,this.mat):moduleToken(item.mod,this.mat))
       model=new T.Mesh(this.bases.get(key),this.mat)
       group.add(model)
     }else if(w){
@@ -199,7 +249,7 @@ export class PickupView {
       group.add(model)
     }
     if((type!=='drop'||w?.limited)&&typeof document!=='undefined'){
-      const key=type==='mod'?modules[item.mod].name:w?.name
+      const key=type==='mod'?modules[item.mod].name:mark?.name??w?.name
       if(!this.signs.has(key)){
         const map=signTexture(key,w?.limited?w.id:type)
         this.signs.set(key,new T.SpriteMaterial({map,depthWrite:false,transparent:true,fog:false}))
@@ -208,13 +258,13 @@ export class PickupView {
       group.add(sign)
     }
     this.root.add(group)
-    return {group,model,sign,limited:w?.limited}
+    return {group,model,sign,limited:w?.limited,recovery:!!mark}
   }
   update(state,me,seconds){
     this.frame++
     const add=(type,item)=>{
       const key=type+':'+item.id
-      const signature=type==='mod'?item.mod:item.weapon+':'+(item.mods||[]).join(',')
+      const signature=type==='mod'?item.mod:item.weapon?item.weapon+':'+(item.mods||[]).join(','):type
       let entry=this.items.get(key)
       if(!entry||entry.signature!==signature){
         entry?.group.removeFromParent()
@@ -231,7 +281,11 @@ export class PickupView {
         group.rotation.set(0,0,0)
         slope(group,state,item)
       }
-      if(type==='mod'){
+      if(entry.recovery){
+        model.position.y=.668+.045*Math.sin(phase)
+        const facing=Math.atan2(me.x-item.x,me.z-item.z)
+        model.rotation.set(-.18,facing+.32*Math.sin(phase),.045*Math.cos(phase),'YXZ')
+      }else if(type==='mod'){
         model.position.y=.67+.053*Math.sin(phase)
         const facing=Math.atan2(me.x-item.x,me.z-item.z)
         model.rotation.set(Math.PI/2-.12,facing+.25*Math.sin(phase),.06*Math.sin(phase),'YXZ')
@@ -255,7 +309,7 @@ export class PickupView {
         sign.visible=d>2.2&&me.hp!==0
         const size=Math.min(2.25,type==='station'?.88+d*.04:1.08+d*.024)
         sign.scale.set(size,size*.3125,1)
-        sign.position.y=(type==='station'?.94:type==='drop'?.68:1.24)+.023*Math.sin(phase)
+        sign.position.y=(type==='station'?.94:type==='drop'?.68:entry.recovery?1.36:1.24)+.023*Math.sin(phase)
       }
     }
     for(const s of state.stations||[])add('station',s)

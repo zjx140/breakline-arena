@@ -4,6 +4,7 @@ import {MAX_ROUNDS,ROUND_SECONDS,INTERMISSION,outcomeFor,tally} from './rounds.j
 import {FULL_WHITE_SECONDS,DAZE_SECONDS} from './utility.js'
 import {resetStreaks} from './streak.js'
 import {TEAM_POINTS,armorTypes,armorFor,absorbedDamage,LOW_HP,DEFAULT_BONUS,BONUS_LIMITS,STREAK_START,STREAK_CAP,streakBonus,REJOIN_SECONDS} from './rules.js'
+import {HEALTH_GAIN,ARMOR_GAIN,RECOVERY_MIN_DELAY,RECOVERY_MAX_DELAY} from './supplies.js'
 import {trackName} from './bgm.js'
 import {kinds,weapons,nameOf,validateGear,cleanMods,modsOf,modules,modeName,recoilScale} from './gear.js'
 import {drawIcons, icon} from './icons.js'
@@ -204,7 +205,7 @@ function selectMode(create=false){
   const actions={}
   function chooseCount(n){
     draft.roundCount=n
-    $('roundRule').textContent=n===1?'单局定胜负':'打满 '+n+' 局，胜局多的一方获胜'
+    $('roundRule').textContent=n===1?'单局定胜负':'局间换装 '+INTERMISSION/60+' 分钟 · 全员确认后开战'
     for(const button of $('roundChoices').children){
       button.setAttribute('aria-pressed',String(button.dataset.action==='round'+n))
     }
@@ -331,7 +332,8 @@ function help(returnTo=closeDialog){
   keys.push(['5 / 6','烟雾弹 / 闪光弹'],['F','补充弹药'],['E','拾取物品'],['G','丢弃当前装备'],['滚轮','循环切换'])
   modal('help','操作指南',`<div class="keys">${keys.map(([k,v])=>'<div class="entry"><kbd>'+k+'</kbd>'+v+'</div>').join('')}</div>`+
     tip('每场开始时只收一次配装费。换局、复活和换回本场已购物品免费。阵亡时按 B 或点「换装 8 折」，只对新购物品打折。敌方每减少 1 点战力，我方每人各得 1 金币。点大厅金币余额可查看收支。')+
-    tip('在「对战模式」选 1–'+MAX_ROUNDS+' 局。多局对战每局间隔 '+INTERMISSION+' 秒，打满后比较胜局数，胜局相同则平局。个人战绩按整场累计。')+
+    tip('多局对战每局结束后有 '+INTERMISSION/60+' 分钟换装。按 B 或点「更换装备」，也可沿用原配装。全体在线玩家点击「确认换装完成」后进入下一局。时间到仍需确认，重新换装会撤销确认。')+
+    tip('在「对战模式」选 1–'+MAX_ROUNDS+' 局。打满后比较胜局数，胜局相同则平局。个人战绩按整场累计。')+
     tip('房间开放入场 3 分钟。满 10 人、时间到或房主点击开始后，停止入场并建立直连。短片右下角显示已确认的连接进度。全员直连、地图就绪后同步开战。连接未齐会继续等待，此时离开不扣费。')+
     tip('P2P 对战由在线玩家判定，掉线时自动接管，AI 暂代 '+REJOIN_SECONDS+' 秒。联机结算按账号保存在中心服务器，人机结算留在本机。所有玩家都离线后无法恢复未完成的战局。')+
     tip('室内图每层都有 2 个弹药站、2 枚烟雾弹和 2 枚闪光弹。室外图全场有 4 个弹药站、两种手雷各 3 枚。投掷物随机布置，双方共享，每种限带 1 枚。小地图下方显示全场可捡数量。未用的道具在阵亡或离开时落地。')+
@@ -341,6 +343,7 @@ function help(returnTo=closeDialog){
     tip('子弹碰到地面、墙壁、斜坡或天花板时，撞点旁会闪过一小截金色光迹。只有直接命中才会造成伤害。')+
     tip('青色圆点为烟雾弹，烟幕持续 8 秒。黄色星形为闪光弹。近距离正面受闪时，全白 '+FULL_WHITE_SECONDS+' 秒，随后眩晕 '+DAZE_SECONDS+' 秒。准星随瞄准方向漂移并逐渐回正，耳鸣淡出，其他音效恢复。开启系统的「减少动态效果」可关闭晃动和重影。两种道具都影响自己、队友、对手和 AI，不扣生命或护甲。')+
     tip('绿色补给站位置固定，靠近按 F 补满主副武器弹药，冷却 10 秒。紫色菱形是随机武器，粉色六边形是随机配件，按 E 拾取，取走 20 秒后换位置刷新。配件装在当前主武器或副武器上，同款不重复消耗。')+
+    tip('战斗中每隔 '+RECOVERY_MIN_DELAY+'–'+RECOVERY_MAX_DELAY+' 秒会在随机位置刷新补给。绿色十字补血包恢复 '+HEALTH_GAIN+' 点生命，蓝色盾牌补充 '+ARMOR_GAIN+' 点防御。靠近按 E 或点触屏按钮拾取，满值不消耗。')+
     tip('按 G 丢弃当前装备。替换武器时，同栏旧武器会连同弹药与配件落地，显示为金色圆点。触屏点对应按钮。复活时恢复保存的配装。')+
     tip('阵亡后在全地图随机选择安全位置复活，室内各楼层均有机会。开局仍在本队基地。复活后有 2 秒保护，开火会提前解除。更换配装后，下次复活时生效。')+
     tip('◆ 标记队友，▼ 标记对手，◇ 表示重生保护。')+
@@ -447,7 +450,8 @@ export function refreshOffer(){
     return
   }
   const timer=$('shopTimer')
-  const remaining=ctx.seconds?' · '+ctx.seconds+' 秒':''
+  const remaining=ctx.between?(ctx.breakSeconds>0?'换装剩余 '+clock(ctx.breakSeconds):'等待全员确认'):
+    ctx.seconds?' · '+ctx.seconds+' 秒':''
   if(timer&&timer.textContent!==remaining)timer.textContent=remaining
 }
 function confirmGear(inMatch,next){
@@ -462,7 +466,7 @@ function confirmGear(inMatch,next){
     syncLobby()
     if(inMatch){
       game.resume()
-      toast((ctx.between?'下局开局':'下次复活')+(total?'扣除 '+gold(total)+' 金币':'免费沿用已购装备'))
+      toast((ctx.between?'已保存 · 下局':'下次复活')+(total?'扣除 '+gold(total)+' 金币':'免费沿用已购装备'))
     }else{closeDialog();toast('配装已保存 · 开场一次扣除 '+gold(total)+' 金币')}
   }
   if(inMatch)game.equip(next,total,apply)
@@ -717,7 +721,7 @@ export function pauseMenu(){
     (lobby.mode?tip('房间 #'+lobby.room+'　·　'+game.transport()+'　·　退出对局会立即让出席位'):'')+
     (traffic?'<p id="peerBytes">本次直连数据　上传 '+size(traffic.up)+'　下载 '+size(traffic.down)+'</p>':'')+
     (centered&&lobby.mode?btn('friends','查看好友','plain'):'')+
-    '<div class="stack">'+btn('resume','继续对战','primary')+btn('armory','更改配装','plain')+btn('armor','更换护甲','plain')+
+    '<div class="stack">'+btn('resume',ctx.between?'返回换装确认':'继续对战','primary')+btn('armory','更改配装','plain')+btn('armor','更换护甲','plain')+
     btn('settings','游戏设置','plain')+btn('help','操作指南','plain')+btn('home','退出对局','plain')+'</div>',
     {close:game.resume,resume:game.resume,friends:()=>social.open('friends',true),armory:()=>armory(true),armor:()=>selectArmor(true),settings:()=>preferences(pauseMenu),help:()=>help(pauseMenu),home:game.leave})
 }

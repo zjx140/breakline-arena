@@ -137,6 +137,7 @@ test('a transfer during intermission preserves paid items and each settled round
   const backup=PeerRoom.resume(capture(room,transport),transport,50),m=backup.sim
   assert.equal(m.intermission,INTERMISSION)
   assert.deepEqual(m.rounds,sim.rounds)
+  for(const p of [a.actor,b.actor])assert.ok(m.setReady(p.id,{round:m.round,ready:true}))
   m.tick(INTERMISSION)
   assert.equal(m.round,2)
   assert.equal(m.books.get(0).current.spent,0)

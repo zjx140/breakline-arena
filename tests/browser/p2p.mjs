@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readdir,writeFile} from 'node:fs/promises'
 import {runPeers} from './p2p-harness.mjs'
 const full=process.argv.includes('--full'),count=full?10:4
-await runPeers(count,async({pages,all,active,connected,summary,state,join,signals,errors,wait,boot,stop,record,forbidden,pause,storage})=>{
+await runPeers(count,async({pages,all,active,connected,confirmRound,summary,state,join,signals,errors,wait,boot,stop,record,forbidden,pause,storage})=>{
   const begin=await summary('mesh')
   const gameId=begin[0].game
   // A channel can open one stats collection before the ICE pair appears.
@@ -54,6 +54,7 @@ await runPeers(count,async({pages,all,active,connected,summary,state,join,signal
   await all(p=>wait(p,()=>window.peerStatus().stage>0))
   const round=await summary('round 1')
   for(const r of round){
+    assert.ok(r.remaining>175&&r.remaining<=180)
     assert.deepEqual(r.battlefield,[0,0,0,0,0,0])
     assert.equal(r.records.results.length,1)
     const result=r.records.results[0]
@@ -65,7 +66,13 @@ await runPeers(count,async({pages,all,active,connected,summary,state,join,signal
     assert.ok(!forbidden.test(JSON.stringify(r.records)))
     assert.deepEqual(r.history,[])
   }
-  await all(p=>wait(p,()=>window.peerStatus().round===2))
+  await confirmRound(1,{cancel:true,beforeLast:async()=>{
+    // The final player is still choosing their loadout past the former
+    // five-second automatic restart. Everyone must see the same first round.
+    if(!full)await all(p=>wait(p,()=>window.peerStatus().remaining<175))
+    const pending=await all(state)
+    assert.ok(pending.every(r=>r.round===1&&r.stage&&r.ready.length===pending.length-1))
+  }})
   const next=await summary('round 2')
   assert.ok(next.every(p=>p.records.results[0].rounds.length===1))
   // Explicitly relinquish authority. The new host should preserve the

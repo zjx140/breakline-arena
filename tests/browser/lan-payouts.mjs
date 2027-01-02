@@ -3,7 +3,7 @@ import {runPeers} from './p2p-harness.mjs'
 
 // All ten participants keep their own ledger. Exercise the round-end
 // barrier with ten actual browsers, then reopen every profile from disk.
-await runPeers(10,async({pages,all,summary,wait,forbidden,stop,boot,origin})=>{
+await runPeers(10,async({pages,all,summary,wait,forbidden,stop,boot,origin,confirmRound})=>{
   const start=await summary('ten direct players')
   assert.ok(start.every(p=>p.wallet===13000&&p.records===null))
   const game=start[0].game
@@ -18,8 +18,7 @@ await runPeers(10,async({pages,all,summary,wait,forbidden,stop,boot,origin})=>{
     assert.equal(p.records.results[0].total,undefined)
     assert.deepEqual(p.records.entries.map(e=>e.kind),['income','entry','welcome'])
   }
-  await first.screenshot({path:'.qa/payout-round.jpg',quality:90})
-  await all(p=>wait(p,()=>window.peerStatus().round===2))
+  await confirmRound(1,{beforeLast:()=>first.screenshot({path:'.qa/payout-round.jpg',quality:90})})
   await all(async(p,i)=>{
     assert.deepEqual(await p.evaluate(()=>window.peerStatus().records),settled[i].records)
   })

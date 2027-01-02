@@ -148,8 +148,12 @@ test('the centre reprices real orders, rejects forged charges and rolls back the
 test('several rounds, changed referee, recovery and replay preserve balances and ownership',async t=>{
   const db=open(t),all=await Promise.all(['alpha','beta','gamma'].map(n=>register(db,n)))
   const {players,peer,finish,game}=room(db,all,3)
+  function advance(){
+    for(const {route} of players)peer.command(route,{type:'roundReady',round:peer.sim.round,ready:true},3)
+    peer.tick(4)
+  }
   const first=finish([3100,2900])
-  peer.sim.startRound(()=>.4)
+  advance()
   const next=finish([3050,2700])
   assert.equal(settle(db,all[0].user,next).pending,true)
   assert.equal(settle(db,all[0].user,first).duplicate,false)
@@ -161,7 +165,7 @@ test('several rounds, changed referee, recovery and replay preserve balances and
   assert.deepEqual(back.paid,[{round:1,money:db.report(all[0].id,game).rounds[0].money}])
   assert.equal(settle(db,all[2].user,next).pending,true)
   assert.equal(settle(db,all[1].user,next).duplicate,false)
-  peer.sim.startRound(()=>.4)
+  advance()
   grants(db).lead({game,leader:players[2].route})
   const last=finish([3550,3500])
   assert.equal(settle(db,all[2].user,last).duplicate,false)

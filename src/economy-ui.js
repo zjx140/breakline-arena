@@ -15,7 +15,8 @@ export function priceBar(gear,ctx,canBudget=false){
   const bill=quote(gear,ctx.owned,ctx.discount)
   const after=ctx.balance-bill.total
   const when=ctx.between?'下局启用':ctx.inMatch?'下次复活':'开场扣款'
-  const hint=ctx.discount?'<b class="sale">复活 '+RESPAWN_PERCENT/10+' 折<span id="shopTimer"></span></b>':
+  const hint=ctx.between?'<b id="shopTimer" class="sale"></b>':
+    ctx.discount?'<b class="sale">复活 '+RESPAWN_PERCENT/10+' 折<span id="shopTimer"></span></b>':
     ctx.owned.length?'本场已购物品免费':'整场只收一次配装费'
   const budget=canBudget?(ctx.owned.length?'<button data-action="restore" class="budget-choice">恢复原配</button>':
     '<button data-action="economy" class="budget-choice">经济配装</button>'):''

@@ -35,10 +35,17 @@ export function roundBreak(state,me,outcome,money=''){
   const side=t=>'<div class="round-side '+(t?'red':'blue')+'"><span>'+(t?'赤焰队':'蓝锋队')+
     (me.team===t?' · 我方':'')+'</span><b>'+stats.wins[t]+'</b><small>胜局</small></div>'
   return '<div class="round-card"><div class="round-heading">第 '+state.round+' / '+state.roundCount+' 局</div>'+
+    '<button type="button" id="roundMenu" aria-label="对局菜单">'+icon('settings')+'</button>'+
     '<div class="round-teams">'+side(0)+'<div><strong>本局'+results[outcome]+'</strong>'+
     '<p>剩余战力　'+state.score[0]+' : '+state.score[1]+'</p></div>'+side(1)+'</div>'+
     '<div class="round-progress"><b>我方 '+breakdown(stats,me.team)+'</b><span class="round-chips">'+roundChips(state,me.team)+'</span></div>'+
-    money+'<div class="round-next">第 '+(state.round+1)+' 局将在 <b id="roundSeconds"></b> 秒后开始</div></div>'
+    money+'<div class="round-kit"><div><small>第 '+(state.round+1)+' 局配装</small><strong id="roundKit"></strong></div>'+
+    '<button type="button" id="roundGear" aria-keyshortcuts="b">'+icon('gear')+'更换装备<kbd>B</kbd></button></div>'+
+    '<div class="round-readiness"><div class="round-ready-line"><b id="roundReadyCount"></b>'+
+    '<span>'+icon('timer')+'<span id="roundClockLabel">换装剩余</span> <b id="roundSeconds" role="timer"></b></span></div>'+
+    '<ul id="roundRoster" aria-label="在线玩家确认状态"></ul></div>'+
+    '<div class="round-actions"><p id="roundMessage" role="status"></p>'+
+    '<button type="button" id="roundReady" aria-pressed="false">'+icon('check')+'<span>确认换装完成</span></button></div></div>'
 }
 
 // The mark is assembled from facets so the two halves of the defeated

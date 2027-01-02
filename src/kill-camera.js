@@ -1,10 +1,11 @@
 import {MathUtils,Vector3} from 'three'
 import {cover,ray,clearView} from './terrain.js'
 import {RESPAWN} from './rules.js'
+import {KILL_SHOT_SECONDS} from './rounds.js'
 
 const {smoothstep,lerp,clamp}=MathUtils
 const eye=1.58
-export const KILL_SHOT_SECONDS=1.75
+export {KILL_SHOT_SECONDS}
 const clearance=.17
 const shortest=a=>Math.atan2(Math.sin(a),Math.cos(a))
 

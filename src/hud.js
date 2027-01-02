@@ -1,7 +1,8 @@
 import {$,esc,clock,fx} from './settings.js'
 import {gearList,weapons,equipment,current,modsOf,modules,modeOf,modeName,coreOf,cores,damageText,hasSlot,EMPTY_SLOT} from './gear.js'
 import {inSmoke,SMOKE_SECONDS,FULL_WHITE_SECONDS,DAZE_SECONDS,throwModes} from './utility.js'
-import {nearby,needsAmmo,slotOf,modIssue} from './supplies.js'
+import {nearby,needsAmmo,slotOf,modIssue,recoveryAmount} from './supplies.js'
+import {recoveryMark} from './recovery-mark.js'
 import {Reticle} from './reticle.js'
 import {board, lobby} from './menu.js'
 import {regions,MAX_HP,armorFor,LOW_HP,TEAM_POINTS} from './rules.js'
@@ -68,9 +69,18 @@ function updateSupplies(state,p,level,dt){
       !p.primary&&!p.secondary?'需要主武器或副武器':needsAmmo(p)?'补满主副武器':'弹药已满')
   }
   if(item){
-    $('lootAction').classList.toggle('dropped',item.source==='drop')
-    $('lootAction').classList.toggle('module',item.source==='mod')
-    $('lootAction').dataset.utility=equipment[item.weapon]?.limited?item.weapon:''
+    const button=$('lootAction'),mark=recoveryMark(item.source)
+    button.classList.toggle('dropped',item.source==='drop')
+    button.classList.toggle('module',item.source==='mod')
+    const utility=equipment[item.weapon]?.limited?item.weapon:'',recovery=mark?item.source:''
+    if(button.dataset.utility!==utility)button.dataset.utility=utility
+    if(button.dataset.recovery!==recovery)button.dataset.recovery=recovery
+    if(mark){
+      const gain=recoveryAmount(p,item)
+      set('lootName',(gain?'使用 ':'')+mark.name)
+      set('lootDetail',mark.stat+(gain?' +'+gain:'已满'))
+      return
+    }
     if(item.source==='mod'){
       const mod=modules[item.mod],issue=modIssue(p,item.mod)
       set('lootName',(issue?'':'装配 ')+mod.name)

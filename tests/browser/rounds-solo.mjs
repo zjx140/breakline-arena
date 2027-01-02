@@ -3,9 +3,10 @@ import {pathToFileURL} from 'node:url'
 import {mkdir} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 import {TEAM_POINTS} from '../../src/rules.js'
+import {qaEnv} from '../../scripts/qa-env.mjs'
 
 await mkdir('.qa',{recursive:true})
-const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
+const browser=await chromium.launch({channel:'chrome',env:qaEnv(),headless:true,args:['--enable-unsafe-swiftshader']})
 try{
   const p=await browser.newPage({viewport:{width:960,height:600}})
   const errors=[]
@@ -59,6 +60,9 @@ try{
   assert.equal(await p.textContent('#roundNo'),'第 1 / 2 局')
   await p.evaluate(()=>{window.fast=true})
   await p.waitForSelector('#roundBreak:visible',{timeout:210000})
+  assert.equal(await p.textContent('#roundReadyCount'),'已确认 0 / 1')
+  assert.equal(await p.getAttribute('#roundReady','aria-pressed'),'false')
+  assert.equal(await p.locator('#roundRoster li').count(),1)
   const one=await coins()
   const reward=TEAM_POINTS-Number(await p.textContent('.round-teams p').then(txt=>txt.split(':').at(-1)))
   assert.equal(one.entries[0].amount,reward)
@@ -66,6 +70,7 @@ try{
   await p.keyboard.press('p')
   await p.waitForSelector('[data-action=resume]')
   const seconds=await p.textContent('#roundSeconds')
+  assert.match(seconds,/^(03:00|02:[0-5]\d)$/)
   assert.equal((await saved()).history.length,0)
   const first=await p.getAttribute('#roundBreak','data-result')
   await p.waitForTimeout(1100)
@@ -73,6 +78,15 @@ try{
   await p.evaluate(()=>{window.fast=false})
   await click('resume')
   await shot('solo-break')
+  await p.click('#roundGear')
+  await p.waitForSelector('#overlay [data-action=equip]:visible')
+  assert.equal(await p.textContent('#title'),'武器库')
+  assert.equal(await p.textContent('[data-action=equip]'),'下局使用')
+  await click('equip')
+  await p.waitForSelector('#roundReady:visible')
+  assert.equal(await p.getAttribute('#roundReady','aria-pressed'),'false')
+  assert.deepEqual(await coins(),one,'opening and keeping the paid kit is not a new charge')
+  await p.click('#roundReady')
   await p.waitForFunction(()=>document.getElementById('roundNo').textContent==='第 2 / 2 局')
   assert.equal(await p.isVisible('#roundBreak'),false)
   assert.equal(await p.textContent('#blueWins'),(first==='win'?1:0)+' 胜')

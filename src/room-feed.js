@@ -12,11 +12,25 @@ export const BACKLOG_BYTES=48*1024
 export class RoomFeed{
   frame=0
   history=[]
+  // During equipment selection only the visible clock and roster change.
+  // Advance the logical frame counter even when there is nothing to send:
+  // handover verification still expects two simulation ticks per frame.
+  skipUnchangedBreak(sim){
+    const prev=this.state
+    if(!sim.intermission||!prev?.intermission||sim.round!==prev.round||sim.finished||
+      sim.breakIntro||prev.breakIntro||sim.events.length||sim.tickNumber<=prev.tick||
+      Math.ceil(sim.breakSeconds-1e-8)!==Math.ceil(prev.breakSeconds-1e-8)||
+      sim.readyIds.length!==prev.readyIds.length||sim.readyIds.some((id,i)=>id!==prev.readyIds[i])||
+      this.frame+1-prev.frame>=15)return false
+    this.frame++
+    return true
+  }
   subscribe(sim){
     return {after:sim.eventSeq,frame:0,round:sim.round}
   }
   capture(sim){
     const state=sim.snapshot()
+    this.previousFrame=this.state?.frame
     const prior=this.state?.tick??state.tick
     this.span=state.tick-prior
     state.frame=++this.frame
@@ -43,7 +57,7 @@ export class RoomFeed{
     const limit=this.transition?BACKLOG_BYTES*2:BACKLOG_BYTES
     if(bufferedAmount>=limit&&!boundary)return null
     let result
-    if(!peer.frame||peer.frame!==s.frame-1){
+    if(!peer.frame||peer.frame!==this.previousFrame){
       // Before joining, only still-visible tracers and marks matter. Old
       // sounds, hits and notifications must never play for a new occupant.
       const events=this.history.filter(e=>e.seq>peer.after)

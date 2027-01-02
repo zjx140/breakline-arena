@@ -68,6 +68,7 @@ function hooks(){
     referee:state?.referee,standbys:state?.standbys,owns:!!roomLink?.room,peers:roomLink?.mesh.links.size,
     connected:roomLink?[...roomLink.mesh.links.values()].filter(l=>l.open).length:0,
     round:state?.round,stage:state?.intermission,score:state?.score,term:roomLink?.term,
+    ready:state?.readyIds,remaining:state?.breakSeconds,
     players:state?.players.map(p=>[p.id,p.seat,p.name,p.team,p.bot,p.takeover,p.hp,p.armor,p.ammo[0]]),
     wallet:roomBook?.balance,entry:roomBook?.receipts?.length,liveRoom:!!roomLink?.latest,
     battlefield:state&&[state.loot.length,state.stations.length,state.projectiles.length,state.pulses.length,state.clouds.length,state.explosions.length],
@@ -186,6 +187,46 @@ async function connected(){
     return s.playing&&s.connected===n-1&&s.players.filter(q=>!q[4]).length===n
   },n))
 }
+// Keep one actual browser unconfirmed until every peer sees the same
+// roster. A replaced referee or a disconnected player's AI cannot vote.
+async function confirmRound(round,{cancel=false,beforeLast}={}){
+  const online=active()
+  await Promise.all(online.map(async p=>{
+    if((await state(p)).paused)await p.click('[data-action=resume]')
+    await p.waitForSelector('#roundReady:visible')
+  }))
+  const seats=await Promise.all(online.map(async p=>(await state(p)).id))
+  const last=online.at(-1)
+  const checkReady=async count=>{
+    const ids=seats.slice(0,count).sort((a,b)=>a-b)
+    await Promise.all(online.map(p=>wait(p,({round,ids,n})=>{
+      const s=window.peerStatus()
+      const button=document.querySelector('#roundReady')
+      return s.round===round&&s.stage&&!s.paused&&s.ready?.join()===ids.join()&&
+        button&&!button.disabled&&button.getAttribute('aria-pressed')===String(ids.includes(s.id))&&
+        document.querySelectorAll('#roundRoster li').length===n&&
+        document.querySelectorAll('#roundRoster li.confirmed').length===ids.length&&
+        document.querySelector('#roundReadyCount').textContent==='已确认 '+ids.length+' / '+n
+    },{round,ids,n:online.length})))
+  }
+  await checkReady(0)
+  await Promise.all(online.slice(0,-1).map(p=>p.click('#roundReady')))
+  await checkReady(online.length-1)
+  if(cancel&&online.length>1){
+    const voter=online.at(-2)
+    await voter.click('#roundReady')
+    await checkReady(online.length-2)
+    await voter.click('#roundReady')
+    await checkReady(online.length-1)
+  }
+  if(beforeLast)await beforeLast(last)
+  await last.click('#roundReady')
+  await Promise.all(online.map(p=>wait(p,n=>{
+    const s=window.peerStatus()
+    return s.round===n&&!s.stage&&s.ready?.length===0&&document.querySelector('#roundBreak').hidden
+  },round+1)))
+  console.log('Round',round,'confirmed by all',online.length,'online players')
+}
 const forbidden=/"(inputs|loot|nextEffect|restocks|recoilX|positions|yaw|pitch|ammo|playerKey|ticket|clouds|pulses|supplies|loadouts|inventoryVersion|projectiles|handover|x|y|z)":/
 try{
   await boot()
@@ -194,7 +235,7 @@ try{
   if(count<10)await pages[0].click('#startRoom')
   await Promise.all(pages.map((p,i)=>verifySeat(p,i)))
   await connected()
-  await exercise({pages,all,active,connected,summary,state,join,signals,errors,wait,boot,stop,record,forbidden,pause,storage,origin:()=>('http://127.0.0.1:'+port),browser})
+  await exercise({pages,all,active,connected,confirmRound,summary,state,join,signals,errors,wait,boot,stop,record,forbidden,pause,storage,origin:()=>('http://127.0.0.1:'+port),browser})
   if(!accounts)assert.deepEqual(await readdir(storage),[])
   assert.deepEqual(errors,[])
 }finally{

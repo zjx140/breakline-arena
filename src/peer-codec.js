@@ -60,6 +60,11 @@ function pack(kind,value){
 
 // Cache only the current broadcast. Each peer keeps its own last sent
 // base, so congestion on one path cannot corrupt another player's delta.
+function follows(previous,next){
+  const gap=next?.frame-previous.frame
+  return gap===1||gap>1&&gap<=15&&!!previous.intermission&&!!next.intermission&&
+    previous.round===next.round&&next.tick-previous.tick===gap*2
+}
 export class FrameEncoder{
   packets(link,value){
     if(value==='.')return [Uint8Array.of(PING)]
@@ -72,7 +77,7 @@ export class FrameEncoder{
       this.full=this.delta=this.previous=null
     }
     const frame=this.frame,prev=link.sent
-    const incremental=prev&&frame.frame===prev.frame+1&&frame.round===prev.round&&
+    const incremental=prev&&follows(prev,frame)&&frame.round===prev.round&&
       frame.mapId===prev.mapId&&!frame.finished&&!frame.handover.books
     let parts
     if(incremental){
@@ -132,7 +137,7 @@ export class FrameDecoder{
         return {needFull:true}
       }
       value=apply(this.base,value[1])
-      if(value?.frame!==this.base.frame+1)return error()
+      if(!follows(this.base,value))return error()
     }
     if(!Number.isSafeInteger(value?.frame)||!Array.isArray(value.players)||!value.handover)return error()
     this.base=value

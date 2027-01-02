@@ -54,6 +54,7 @@ test('each round commits once, survives reload and records the final ten-player 
   assert.deepEqual(saved.entries.map(e=>e.kind),['income','entry','welcome'])
   const first=local.getItem(key)
   sample()
+  assert.equal(state.setReady(me.id,{round:1,ready:true}),true)
   state.tick(INTERMISSION)
   sample()
   assert.equal(first,local.getItem(key))

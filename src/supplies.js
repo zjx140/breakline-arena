@@ -1,9 +1,20 @@
 import {weapons,equipment,limitedIds,gearList,current,modules,cleanMods,modsOf,hasSlot,firstSlot} from './gear.js'
-import {supplyLayout,utilityZones} from './supply-layout.js'
+import {supplyLayout,utilityZones,recoveryAreas} from './supply-layout.js'
 import {HALF_X,HALF_Z} from './level.js'
 import {floorAt,clearView,overlaps} from './terrain.js'
+import {MAX_HP,armorFor} from './rules.js'
+import {ROUND_SECONDS} from './rounds.js'
 
 export const REFILL_DELAY=10, LOOT_DELAY=20, DROP_LIFE=60, MAX_DROPS=36
+export const HEALTH_GAIN=35, ARMOR_GAIN=30
+export const RECOVERY_MIN_DELAY=6, RECOVERY_MAX_DELAY=14, RECOVERY_CAP=3
+
+export function recoveryAmount(p,item){
+  if(!(p.hp>0))return 0
+  if(item.source==='health')return Math.min(HEALTH_GAIN,Math.max(0,MAX_HP-p.hp))
+  if(item.source==='armor')return Math.min(ARMOR_GAIN,Math.max(0,armorFor(p.armorTier).capacity-p.armor))
+  return 0
+}
 const slots=['primary','secondary']
 const catalog=Object.values(weapons).filter(w=>w.mode)
 const modIds=Object.keys(modules)
@@ -25,7 +36,8 @@ export function nearby(p,items,level){
     // A freshly discarded item must not steal the prompt from the weapon
     // that the player just approached. It can still be reclaimed immediately.
     const justDropped=obj.droppedBy===p.id&&obj.remaining>DROP_LIFE-2
-    const blocked=obj.source==='mod'?!!modIssue(p,obj.mod):
+    const blocked=obj.source==='health'||obj.source==='armor'?!recoveryAmount(p,obj):
+      obj.source==='mod'?!!modIssue(p,obj.mod):
       obj.weapon&&slotOf(equipment[obj.weapon])>=2&&hasSlot(p,slotOf(equipment[obj.weapon]))
     const score=Math.hypot(x,z)+.36*(x*sx+z*cz)+(justDropped?4:0)+(blocked?8:0)
     if(score<cost){best=obj;cost=score}
@@ -45,6 +57,17 @@ export const needsAmmo=p=>[0,1].some(i=>{
 
 function randomItem(items,random){
   return items[Math.floor(random()*items.length)]
+}
+function recoveryDelay(random){
+  return RECOVERY_MIN_DELAY+random()*(RECOVERY_MAX_DELAY-RECOVERY_MIN_DELAY)
+}
+// Recovery placement consumes a variable number of draws. Keep these
+// independent of bot decisions, weapon spread and the original loot rolls.
+function recoveryRoll(){
+  return crypto.getRandomValues(new Uint32Array(1))[0]/4294967296
+}
+function recoveryClear(p,q){
+  return (p.x-q.x)**2+(p.z-q.z)**2>=3.6**2
 }
 function placeDrop(level,p,items){
   // Prefer a landing just in front, retaining a clear path back to the
@@ -73,8 +96,10 @@ function equipSlot(p,slot){
 }
 
 export class Supplies {
-  constructor(level,random=Math.random){
+  constructor(level,random,recoveryRandom=random??recoveryRoll){
     this.level=level
+    this.recoveryRandom=recoveryRandom
+    random??=Math.random
     this.random=random
     const {stations,zones}=supplyLayout(level)
     this.stations=stations
@@ -102,6 +127,7 @@ export class Supplies {
       const where=randomItem(points,random)
       this.loot.push({id:this.nextId++,source:'limited',zone,...where,weapon,ammo:1,reserve:0,mods:[]})
     })
+    this.recoveryIn=recoveryDelay(this.recoveryRandom)
   }
   location(zone,previous){
     // Each zone has at least three tested positions. Reserve one for each
@@ -128,7 +154,33 @@ export class Supplies {
     }
     this.loot.push({id:this.nextId++,source:'mod',zone,...this.location(zone,previous),mod})
   }
-  advance(dt){
+  stockRecovery(source,live){
+    const current=this.loot.filter(item=>item.source===source)
+    // At capacity, rotate the oldest unclaimed pack. Never move the pack
+    // a player is about to take, or discard it if no safe replacement fits.
+    const previous=current.length>=RECOVERY_CAP&&current.find(item=>!live.some(p=>reachable(p,item,this.level)))
+    if(current.length>=RECOVERY_CAP&&!previous)return
+    let fewest=Infinity
+    const choices=[]
+    for(const [area,points] of recoveryAreas(this.level).entries()){
+      const count=current.filter(item=>item!==previous&&item.area===area).length
+      if(count>fewest)continue
+      const free=points.filter(point=>this.loot.every(item=>recoveryClear(point,item))&&
+        live.every(p=>Math.abs(point.y-p.y)>1.35||recoveryClear(point,p)))
+      if(!free.length)continue
+      if(count<fewest){fewest=count;choices.length=0}
+      choices.push({area,free})
+    }
+    if(!choices.length)return
+    const {area,free}=randomItem(choices,this.recoveryRandom)
+    // The boundary has more open tiles, but most fights are in the lanes.
+    const lanes=free.filter(p=>p.x**2+p.z**2<=22**2)
+    const point=randomItem(lanes.length&&this.recoveryRandom()<.7?lanes:free,this.recoveryRandom)
+    this.loot.push({id:this.nextId++,source,area,...point})
+    return previous
+  }
+  advance(dt,players=[]){
+    if(!Number.isFinite(dt)||dt<=0)return
     for(let i=this.loot.length-1;i>=0;i--){
       const item=this.loot[i]
       if(item.source==='drop'&&item.remaining>0&&(item.remaining-=dt)<1e-8){
@@ -143,6 +195,18 @@ export class Supplies {
       const {item}=job
       if(item.source==='mod')this.stockMod(item.zone,null,item)
       else this.stock(item.zone,slotOf(weapons[item.weapon]),item)
+    }
+    // Carry fractional overshoot forward. The handover only needs the
+    // countdown and the normal loot array, never a separate wall timer.
+    if(!Number.isFinite(this.recoveryIn)||this.recoveryIn<0||this.recoveryIn>RECOVERY_MAX_DELAY)
+      this.recoveryIn=recoveryDelay(this.recoveryRandom)
+    this.recoveryIn-=Math.min(dt,ROUND_SECONDS)
+    while(this.recoveryIn<=1e-8){
+      const live=players.filter(p=>p.hp>0)
+      // Keep both old positions reserved until both new rolls are complete.
+      const retired=['health','armor'].map(source=>this.stockRecovery(source,live))
+      for(const item of retired)if(item)this.loot.splice(this.loot.indexOf(item),1)
+      this.recoveryIn=Math.min(0,this.recoveryIn)+recoveryDelay(this.recoveryRandom)
     }
   }
   release(p,slot){
@@ -175,6 +239,14 @@ export class Supplies {
     if(i<0)return '物品已被取走'
     const item=this.loot[i]
     if(!reachable(p,item,this.level))return '请靠近装备'
+    if(item.source==='health'||item.source==='armor'){
+      const health=item.source==='health',amount=recoveryAmount(p,item)
+      if(!amount)return health?'生命值已满':'护甲已满'
+      this.loot.splice(i,1)
+      if(health)p.hp+=amount
+      else p.armor+=amount
+      return (health?'生命值':'护甲')+' +'+amount
+    }
     if(item.source==='mod'){
       if(slotAtRequest!==p.slot)return '正在切换装备，请稍后再试'
       const issue=modIssue(p,item.mod)

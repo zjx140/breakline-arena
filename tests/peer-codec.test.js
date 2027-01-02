@@ -60,6 +60,48 @@ test('delta bases are independent from the renderer, skips, other peers and reco
   assert.equal(enc.packets({},third)[0][0],FULL)
 })
 
+test('idle loadout packets stay small, preserve handover ticks and wake on a vote or gear change',()=>{
+  const encoder=new FrameEncoder(),decoder=new FrameDecoder(),link={},sent=[]
+  const room=PeerRoom.create({roundCount:2,mapId:'harbor'},{
+    buffered:()=>0,deliver(id,raw){
+      if(id!=='peer')return
+      const encoded=encoder.packets(link,raw)
+      const msg=read(decoder,encoded)
+      assert.deepEqual(msg.value,JSON.parse(raw))
+      sent.push({kind:msg.kind,value:msg.value})
+    }
+  })
+  room.join('host',{name:'房主'},0)
+  room.join('peer',{name:'队员'},0)
+  const m=room.sim
+  const step=()=>{
+    room.tick(m.tickNumber*STEP*1000)
+    room.tick(m.tickNumber*STEP*1000)
+    room.broadcast(m.tickNumber*STEP*1000)
+  }
+  m.time=2*STEP
+  step()
+  const first=sent[0].value
+  for(let i=0;i<300;i++)step()
+  assert.ok(sent.length>=20&&sent.length<=23)
+  assert.ok(sent.filter(s=>s.kind===DELTA).length>=18)
+  const latest=sent.at(-1).value
+  assert.equal(latest.tick-first.tick,600)
+  assert.equal(latest.frame-first.frame,300)
+  assert.ok(PeerRoom.compatible(latest,first,'host','peer'))
+  const prior=sent.length
+  room.command('host',{type:'roundReady',round:1,ready:true},10001)
+  step()
+  assert.equal(sent.length,prior+1)
+  assert.deepEqual(sent.at(-1).value.readyIds,[0])
+  room.command('host',{type:'gear',round:1,primary:'m4'},10034)
+  step()
+  assert.equal(sent.length,prior+2)
+  assert.deepEqual(sent.at(-1).value.readyIds,[])
+  assert.equal(sent.at(-1).value.players[0].next.primary,'m4')
+  assert.equal(sent.at(-1).kind,FULL)
+})
+
 test('binary controls and fragmented Unicode payloads round trip; malformed deltas fail closed',()=>{
   const enc=new FrameEncoder(),rx=new FrameDecoder()
   const msg={type:'backup',id:'三号',data:'跨楼层😀'.repeat(12500)}

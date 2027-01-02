@@ -217,7 +217,12 @@ try{
       assert.equal(live.size,0)
       assert.ok(await page.evaluate(()=>window.directStats.bytes)>bytes)
     }
-    await page.waitForSelector('#overlay[data-outcome]',{timeout:390000*rounds})
+    for(let round=1;round<rounds;round++){
+      await page.waitForSelector('#roundReady:visible',{timeout:390000})
+      await page.click('#roundReady')
+      await page.waitForSelector('#roundBreak',{state:'hidden',timeout:120000})
+    }
+    await page.waitForSelector('#overlay[data-outcome]',{timeout:390000})
     await page.waitForFunction(()=>document.querySelector('[data-sync]')?.textContent==='已同步至中心服务器')
   }finally{clearInterval(report)}
   const wallet=await page.evaluate(async()=> (await (await fetch('/api/session')).json()).wallet)

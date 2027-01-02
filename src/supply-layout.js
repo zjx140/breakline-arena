@@ -1,5 +1,6 @@
 import {indoorSupplies} from './indoor-supplies.js'
 import {FLOOR} from './lifts.js'
+import {respawnAreas} from './respawn.js'
 
 // Each zone supplies exactly one random location. The first two are near
 // opposite bases; the remaining four cover different lanes and elevations.
@@ -150,4 +151,20 @@ export function supplyLayout(level){
     stations:layout.stations.map((p,id)=>({id,...position(level,p)})),
     zones:layout.zones.map(zone=>zone.map(p=>position(level,p)))
   }
+}
+
+// Reuse tested walking surfaces, including accessible upper storeys, but
+// reserve *all* equipment alternatives so a future restock cannot overlap.
+const recoveryCache=new WeakMap()
+export function recoveryAreas(level){
+  const base=level.base??level
+  if(recoveryCache.has(base))return recoveryCache.get(base)
+  const {stations,zones}=supplyLayout(base)
+  const reserved=[...stations,...zones.flat(),...utilityZones(base).flat(),...base.spawns.flat()]
+  const areas=respawnAreas(base).map(area=>area.filter(p=>reserved.every(q=>
+    (p.x-q.x)**2+(p.z-q.z)**2>=2.4**2)))
+  // Indoor groups are storeys. Outdoors spread across the two halves.
+  const groups=base.floors?areas:[areas[0].filter(p=>p.z<0),areas[0].filter(p=>p.z>=0)]
+  recoveryCache.set(base,groups)
+  return groups
 }

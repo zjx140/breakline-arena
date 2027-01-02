@@ -9,6 +9,7 @@ import {Match,STEP,inputFor} from '../../src/match.js'
 import {weapons} from '../../src/gear.js'
 import {INTERMISSION} from '../../src/rounds.js'
 import {FLASH_SECONDS} from '../../src/utility.js'
+import {qaEnv} from '../../scripts/qa-env.mjs'
 
 // A controlled room using the production simulation, broadcast and client.
 // Aim at open sky so impacts and hit feedback cannot pass for shot sounds.
@@ -19,7 +20,9 @@ if(process.argv.includes('--host')){
     if(!commands.length)return
     const {shooters=[],weapon,quiet=false,finish=false,blind,advance,mirror=false}=commands.shift()
     const flags=this.players.map(p=>p.bot)
-    for(const p of this.players)p.bot=false
+    // Suppress bot fire during shots, but retain real bot flags for
+    // intermission votes. Unoccupied seats must not block a small room.
+    if(!this.intermission)for(const p of this.players)p.bot=false
     this.inputs={}
     if(mirror){
       Object.assign(this.players[1],{x:5,z:21})
@@ -173,13 +176,13 @@ async function run(){
   const {port}=probe.address()
   await new Promise(done=>probe.close(done))
   const server=fork(new URL(import.meta.url),['--host'],{cwd:new URL('../../',import.meta.url),windowsHide:true,
-    stdio:['ignore','pipe','inherit','ipc'],env:{...process.env,PORT:String(port),BREAKLINE_WALLET_DIR:wallets}})
+    stdio:['ignore','pipe','inherit','ipc'],env:{...qaEnv(),PORT:String(port),BREAKLINE_WALLET_DIR:wallets}})
   const stopped=once(server,'exit')
   const errors=[],pages=[],seats=[]
   let browser
   try{
     await Promise.race([once(server.stdout,'data'),stopped.then(()=>assert.fail('Host exited early'))])
-    browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
+    browser=await chromium.launch({channel:'chrome',env:qaEnv(),headless:true,args:['--enable-unsafe-swiftshader']})
     const wait=ms=>new Promise(done=>setTimeout(done,ms))
     const all=fn=>Promise.all(pages.map(fn))
     async function connect(){
@@ -318,18 +321,36 @@ async function run(){
     console.log('Equal distance, flash, recovery, zero volume and simultaneous fire passed')
     await check(5,'ak',false,{finish:true,extra:true})
     await all(p=>p.waitForSelector('#roundBreak:visible'))
+    assert.equal(await listener.textContent('#roundSeconds'),'03:00')
     console.log('Intermission closing shot reached all listeners exactly once')
     const vacant=seats.pop()
     const departing=pages.pop()
+    await departing.click('#roundReady')
+    await departing.waitForSelector('#roundReady[aria-pressed=true]')
     await departing.keyboard.press('p')
     await departing.click('[data-action=home]')
     await departing.close()
     await listener.waitForFunction(id=>window.bots[id],vacant)
     await connect()
     await pages.at(-1).waitForSelector('#roundBreak:visible')
+    assert.equal(await pages.at(-1).getAttribute('#roundReady','aria-pressed'),'false')
     assert.equal(await pages.at(-1).evaluate(()=>window.readMeter().then(s=>s.sources.length)),0)
+    const votes=n=>all(p=>p.waitForFunction(txt=>document.querySelector('#roundReadyCount').textContent===txt,
+      '已确认 '+n+' / '+count))
+    await votes(0)
+    await Promise.all(pages.slice(0,-1).map(p=>p.click('#roundReady')))
+    await votes(count-1)
     await clear()
     await measure({advance:INTERMISSION})
+    await all(p=>p.waitForFunction(()=>document.querySelector('#roundSeconds')?.textContent==='00:00'))
+    const late=pages.at(-1)
+    assert.equal(await late.locator('#roundRoster li').count(),count)
+    assert.ok(await late.locator('#roundBreak').evaluate(panel=>panel.scrollWidth<=panel.clientWidth+1))
+    await late.screenshot({path:'.qa/rounds-waiting-'+count+'.png',animations:'disabled'})
+    await late.click('#roundReady')
+    await votes(count)
+    await clear()
+    await measure({})
     await all(p=>p.waitForSelector('#roundBreak',{state:'hidden'}))
     await check(0,'ak',false,{finish:true,extra:true})
     await all(p=>p.waitForSelector('#overlay[data-outcome]'))

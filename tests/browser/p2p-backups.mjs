@@ -41,7 +41,7 @@ function compareResume(old,actual,out){
   const h=old.handover
   const expected={...old,tickNumber:old.tick,loadouts:h.loadouts,eventSeq:h.eventSeq,nextEffect:h.nextEffect,
     opening:h.opening,reports:h.reports,books:h.books,
-    supplies:{loot:old.loot,stations:old.stations,waiting:h.waiting,nextId:h.nextId}}
+    supplies:{loot:old.loot,stations:old.stations,waiting:h.waiting,nextId:h.nextId,recoveryIn:h.recoveryIn}}
   for(const [key,value] of Object.entries(actual)){
     if(key!=='players')assert.deepEqual(value,expected[key],'restored '+key)
   }
@@ -60,7 +60,7 @@ function compareResume(old,actual,out){
 }
 
 async function exercise(ctx,name,profile){
-  const {pages,all,active,wait,pause,errors,summary:status,stop,boot,storage,origin}=ctx
+  const {pages,all,active,wait,pause,errors,summary:status,stop,boot,storage,origin,confirmRound}=ctx
   const owner=pages[0],contexts=pages.map(p=>p.context()),pageFor=id=>pages[seats.indexOf(id)]
   const allAtStart=await status('10 connected'),game=allAtStart[0].game
   const links=(await all(p=>p.evaluate(()=>window.links()))).flat()
@@ -74,6 +74,7 @@ async function exercise(ctx,name,profile){
     return wallet
   }
   await owner.evaluate(()=>window.endRound([2900,2500]))
+  await confirmRound(1)
   await all(p=>wait(p,()=>window.electionState().round===2&&window.electionState().sync===0))
   const opening=await Promise.all(contexts.map(wallet))
   for(const [i,w] of opening.entries()){

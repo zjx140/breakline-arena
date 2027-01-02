@@ -31,17 +31,18 @@
 #redWins{color:#ffae8e;background:#dd422333;padding-right:8px}
 body:has(#game.series) :is(#streakLayer,#streakMeter){top:116px}
 
-/* Intermission keeps pointer lock and the touch pause button available. */
+/* Intermission frees the pointer. All actions stay usable on a small screen. */
 #game.between #hud,#game.between #touch>:not(#touchPause){visibility:hidden}
 #roundBreak{
-  --tone:#ffcf68;position:fixed;inset:0;pointer-events:none;display:grid;place-items:center;
+  --tone:#ffcf68;position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
+  overflow:auto;padding:12px;overscroll-behavior:contain;
   background:linear-gradient(0deg,#061528a6,#0a142761),radial-gradient(ellipse,#12263c52,#061125a1);
   backdrop-filter:blur(4px);font-variant-numeric:tabular-nums
 }
 #roundBreak[data-result=loss]{--tone:#ff885f}
 #roundBreak[data-result=draw]{--tone:#a4e9ff}
 .round-card{
-  position:relative;overflow:hidden;text-align:center;width:min(636px,94vw);
+  position:relative;overflow:hidden;flex:none;text-align:center;width:min(700px,calc(100vw - 24px));margin-block:auto;
   background:linear-gradient(110deg,#102d4b,#0c1c33 42%,#0a192e 60%,#312035);
   border:1px solid #b1d9ff3d;border-top:2px solid var(--tone);
   box-shadow:0 18px 90px #020b18a6;animation:final-enter .35s ease-out both
@@ -69,8 +70,93 @@ body:has(#game.series) :is(#streakLayer,#streakMeter){top:116px}
   display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:9px 16px;
   background:#020f214f;border-block:1px solid #e8f3ff18;padding:13px 8px;font-size:15px
 }
-.round-next{font-size:15px;color:#cbdaed;padding:13px 0 18px}
-#roundSeconds{display:inline-block;width:1em;font:bold 20px Arial;color:var(--tone)}
+#roundMenu{position:absolute;right:10px;top:5px;width:44px;padding:0;color:var(--muted)}
+#roundMenu:hover{color:white}
+#game.between:has(#touch:not([hidden])) #roundMenu{display:none}
+#game.between #touchPause{top:6px;right:12px;width:39px;height:39px;min-height:39px}
+.round-kit,.round-ready-line,.round-actions,.round-ready-line>span{
+  display:flex;justify-content:space-between;align-items:center;gap:12px
+}
+.round-kit,.round-readiness,.round-actions{margin:14px 24px;text-align:left}
+.round-kit{padding:10px 12px 10px 16px;background:#050e206b;border-left:3px solid var(--ice)}
+.round-kit>div{min-width:0}
+.round-kit small{display:block;color:var(--ice);font-size:13px;font-weight:700;letter-spacing:.11em}
+#roundKit{display:block;margin-top:3px;font-size:17px;word-break:break-word}
+#roundGear,#roundReady{white-space:nowrap;flex-shrink:0;min-height:46px;border-radius:3px}
+#roundGear{font-size:15px;border:1px solid #85cce573;background:#11334b;gap:7px}
+#roundGear kbd{font-size:12px;padding:1px 5px}
+.round-ready-line{font-size:15px}
+.round-ready-line>span{color:#bbd0e8;gap:7px;font-size:14px}
+#roundSeconds{font:bold 23px/1.1 Arial;color:var(--ice);font-variant-numeric:tabular-nums}
+#roundBreak.overtime #roundSeconds{color:#ffb37f}
+#roundRoster{display:grid;list-style:none;grid-template-columns:repeat(auto-fit,minmax(min(116px,100%),1fr));gap:6px;margin:9px 0 0;padding:0}
+#roundRoster li{min-width:0;padding:6px 8px;font-size:14px;display:flex;gap:5px;align-items:center;
+  background:#08182b9c;border-left:2px solid var(--blue);color:#e1ebf6}
+#roundRoster li.red{border-color:var(--red)}
+#roundRoster span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#roundRoster small{color:#fff1b0;font-weight:700}
+#roundRoster i{margin-left:auto;color:#a0b3ce;width:16px;height:16px}
+#roundRoster li.confirmed{background:#53dabb1a}
+#roundRoster .confirmed i{color:#67f3bd}
+.round-actions{border-top:1px solid #d7e6ff26;padding-top:15px;margin-bottom:22px}
+#roundMessage{font-size:14px;color:#c7d7ec}
+#roundReady{font-size:17px;min-width:196px;background:var(--orange);color:#0d1d2d;font-weight:850}
+#roundReady:hover{filter:brightness(1.12)}
+#roundReady[aria-pressed=true]{color:#82f3c7;background:#16413f;border:1px solid #72f4bd87}
+#roundReady:disabled{opacity:.65;cursor:progress}
+#game.between~#toast{top:3vh;bottom:auto;pointer-events:none}
+@media(pointer:coarse){#roundGear kbd{display:none}}
+@media(max-width:620px){
+  .round-kit,.round-readiness,.round-actions{margin:12px}
+  .round-kit{padding:8px 9px;gap:6px}
+  #roundKit{font-size:14px}
+  #roundGear{padding:0 10px;font-size:14px}
+  #roundGear kbd{display:none}
+  #roundRoster{grid-template-columns:repeat(auto-fit,minmax(min(129px,100%),1fr))}
+  #roundRoster li{padding:4px 6px;font-size:13px}
+  #roundSeconds{font-size:20px}
+  .round-ready-line,.round-ready-line>span{font-size:13px;gap:5px}
+  .round-actions{flex-direction:column;padding-top:10px;text-align:center;gap:9px}
+  #roundMessage{font-size:13px}
+  #roundReady{width:100%;min-height:46px}
+}
+@media(max-height:530px){
+  #roundBreak{padding:5px 12px}
+  .round-kit,.round-readiness,.round-actions{margin:6px 14px}
+  .round-kit{padding:3px 9px;gap:6px}
+  .round-kit small,#roundKit{font-size:13px;letter-spacing:0;margin-top:0}
+  .round-kit small{display:inline;margin-right:10px}
+  #roundKit{display:inline}
+  .round-ready-line,.round-ready-line>span,#roundMessage{font-size:12px}
+  #roundGear,#roundReady{min-height:36px;font-size:14px}
+  #roundGear kbd,#roundBreak #roundMoney small{display:none}
+  #roundSeconds{font-size:18px}
+  #roundRoster{margin-top:4px;gap:4px;grid-template-columns:repeat(auto-fit,minmax(min(95px,100%),1fr))}
+  #roundRoster li{font-size:12px;padding:3px 6px}
+  #roundRoster i{width:14px;height:14px}
+  .round-actions{margin-bottom:9px;padding-top:6px}
+  #roundBreak .round-heading,#roundBreak .round-progress{padding-block:4px;font-size:12px}
+  #roundBreak .round-teams{padding-bottom:4px}
+  #roundBreak .round-teams strong{font-size:24px}
+  #roundBreak .round-side{gap:1px;font-size:12px}
+  #roundBreak .round-side b{font-size:28px}
+  #roundBreak .round-side small{font-size:10px}
+  #roundBreak .round-teams p,#roundBreak #roundMoney{font-size:12px}
+  #roundMenu{top:0;right:0;min-height:30px}
+}
+@media(max-height:530px) and (min-width:530px){
+  .round-actions{flex-direction:row;text-align:left}
+  #roundReady{width:auto;min-width:159px}
+}
+@media(max-height:370px) and (min-width:510px){
+  #roundBreak .round-heading{padding-block:3px}
+  #roundBreak .round-side small{display:none}
+  #roundBreak .round-kit,#roundBreak .round-readiness,#roundBreak .round-actions{margin-block:5px}
+  #roundBreak .round-actions{padding-top:4px;margin-bottom:8px}
+  #roundBreak .round-progress{padding-block:2px;gap:4px 8px}
+  #roundBreak #roundRoster{grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:3px}
+  #roundBreak #roundRoster li{gap:2px;padding:2px 5px}
+}
 
 /* Compact timeline plus an expandable per-round ledger. */
 .round-record{margin-top:13px;background:#0616296b;border:1px solid #addbff29}

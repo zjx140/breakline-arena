@@ -75,7 +75,9 @@ for(const l of maps){
       if(l.floors)assert.equal(levels.size,l.floors.length)
     }
     m.time=STEP;m.tick()
+    for(const p of m.players)assert.ok(m.setReady(p.id,{round:m.round,ready:true}))
     m.intermission=STEP;m.tick()
+    assert.equal(m.round,2)
     for(const p of m.players){
       const start=l.spawns[p.team][p.id%5]
       assert.deepEqual([p.x,p.y,p.z],[start.x,0,start.z])

@@ -167,6 +167,7 @@ test('an already committed intermission keeps its actual score and cannot charge
   const restored=successor.room
   assert.ok(restored.sim.intermission>0)
   assert.deepEqual(restored.sim.reports,room.sim.reports)
+  for(const route of restored.cursors.keys())restored.command(route,{type:'roundReady',round:1,ready:true},50)
   restored.sim.tick(restored.sim.intermission)
   assert.equal(restored.sim.round,2)
   for(const [key,b] of restored.books){
@@ -230,6 +231,7 @@ test('relayed results wait for a lost referee and must match the last round and 
   room.sim.time=STEP
   const first=capture()
   successor.frame(first)
+  for(const route of room.cursors.keys())room.command(route,{type:'roundReady',round:1,ready:true},50)
   room.sim.tick(room.sim.intermission)
   const prior=capture()
   successor.frame(prior)

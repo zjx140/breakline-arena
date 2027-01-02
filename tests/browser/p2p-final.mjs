@@ -28,10 +28,10 @@ function probe(){
     sendInput()
   }
 }
-await runPeers(4,async({pages,all,summary,wait,state})=>{
+await runPeers(4,async({pages,all,summary,wait,state,confirmRound})=>{
  const [a,b,c,d]=pages
  await a.evaluate(()=>window.endRound([2550,2750]))
- await all(p=>wait(p,()=>window.peerStatus().round===2))
+ await confirmRound(1)
  const start=await a.evaluate(()=>window.place())
  await all(p=>wait(p,t=>window.peerStatus().tick>t+12,start))
  await summary('prior')

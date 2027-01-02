@@ -625,6 +625,11 @@ tr.self{color:#fff4ce;background:#ff834522}
 #lootAction.module{--mark:#ff96b1}
 #lootAction[data-utility=smoke]{--mark:#50e3ff}
 #lootAction[data-utility=flash]{--mark:#fff277}
+#lootAction[data-recovery=health]{--mark:#91ff78}
+#lootAction[data-recovery=armor]{--mark:#70bcff}
+#lootAction[data-recovery=health] b:before,#lootAction[data-recovery=armor] b:before{content:"";display:inline-block;width:1em;height:1em;vertical-align:-.15em;margin-right:.38em;background:currentColor}
+#lootAction[data-recovery=health] b:before{clip-path:polygon(32% 0,68% 0,68% 32%,100% 32%,100% 68%,68% 68%,68% 100%,32% 100%,32% 68%,0 68%,0 32%,32% 32%)}
+#lootAction[data-recovery=armor] b:before{clip-path:polygon(50% 0,96% 16%,90% 67%,50% 100%,10% 67%,4% 16%)}
 #stock{margin:3px auto;display:flex;align-items:center;justify-content:center;gap:9px;background:#06162bda;border-radius:3px;width:max-content;padding:4px 10px;font:700 13px/1.2 "Microsoft YaHei",sans-serif}
 #stock small{color:#bad0df}
 #stock b{color:#50e3ff}

@@ -3,6 +3,8 @@ import {build} from 'esbuild'
 import {readFile,mkdir} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import assert from 'node:assert/strict'
+import {INTERMISSION,KILL_SHOT_SECONDS} from '../../src/rounds.js'
+import {qaEnv} from '../../scripts/qa-env.mjs'
 
 // A local Match has a tick() method, unlike a network frame's numeric tick.
 // Use the actual game loop's sync, renderer and HUD, including the solo clock.
@@ -10,6 +12,7 @@ function hooks(){
   window.checkHits=()=>{
     cancelAnimationFrame(frame)
     const m=sim
+    const bots=m.players.map(p=>p.bot)
     m.inputs={}
     m.events=[]
     for(const p of m.players){
@@ -77,24 +80,31 @@ function hooks(){
     const revived=me.life===life+1&&me.hp===100&&$('respawn').hidden&&
       view.camera.position.x===me.x&&view.camera.position.z===me.z&&!view.killCamera
     // The last point can fall in the same tick as a death. The frozen
-    // scene may continue to render but the actual intermission must run.
+    // scene finishes before the full three-minute equipment clock starts.
     Object.assign(me,{x:8.4,y:0,z:6.5,hp:1,armor:0,shield:0})
     yaw=0
     draw(1/60)
     m.score[0]=1
     hit(6,80)
-    m.tick();sync()
-    const closing=[view.closingShot?.shot.killer.id,$('roundBreak').hidden,m.intermission]
+    m.tick()
+    // The shot fixture disabled AI above. Restore the actual one-human
+    // roster before the intermission panel counts confirmations.
+    m.players.forEach((p,i)=>p.bot=bots[i])
+    sync()
+    const closing=[view.closingShot?.shot.killer.id,$('roundBreak').hidden,m.intermission,m.breakIntro]
     for(let n=1;n<=300;n++){
       m.tick()
       sync()
       if(n===90&&view.closingShot){
-        view.drawClosingShot(INTERMISSION-m.intermission)
+        view.drawClosingShot(KILL_SHOT_SECONDS-m.breakIntro)
         const center=view.camera.position.clone().set(16,1.1,6.5).project(view.camera)
         closing.push(Math.hypot(center.x,center.y))
       }
-      if(n===110)closing.push(!view.closingShot,!$('roundBreak').hidden)
+      if(n===110)closing.push(!view.closingShot,!$('roundBreak').hidden,$('roundSeconds').textContent)
     }
+    closing.push(m.round,$('roundBreak').hidden)
+    $('roundReady').click()
+    m.tick();sync()
     closing.push(m.round,m.intermission,$('roundBreak').hidden)
     return {samples,shot,revived,closing,layout}
   }
@@ -104,7 +114,7 @@ const html=await readFile('index.html','utf8'),game=await readFile('src/game.js'
 const bundle=await build({stdin:{contents:game+'\n;('+hooks.toString()+')()',resolveDir:resolve('src')},
   bundle:true,write:false,target:'es2020',format:'iife',minify:true,loader:{'.webp':'dataurl'}})
 const body=html.slice(0,html.indexOf('<script>'))+'<script>'+bundle.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')+'</script></body></html>'
-const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
+const browser=await chromium.launch({channel:'chrome',env:qaEnv(),headless:true,args:['--enable-unsafe-swiftshader']})
 try{
  for(const [width,height] of [[740,360],[1280,720],[420,800]]){
    const errors=[]
@@ -129,9 +139,9 @@ try{
    assert.ok(before.every(([tick,x,u,v,id])=>id===6&&(tick<45||Math.hypot(u,v)<.00001)))
    assert.ok(before[0][1]>8.4&&before[1][1]>before[0][1]&&before[4][1]>12)
    assert.ok(r.revived)
-   assert.deepEqual(r.closing.slice(0,3),[6,true,5])
-   assert.ok(r.closing[3]<1e-6)
-   assert.deepEqual(r.closing.slice(4),[true,true,2,0,true])
+   assert.deepEqual(r.closing.slice(0,4),[6,true,INTERMISSION,KILL_SHOT_SECONDS])
+   assert.ok(r.closing[4]<1e-6)
+   assert.deepEqual(r.closing.slice(5),[true,true,'03:00',1,false,2,0,true])
    assert.deepEqual(errors,[])
    console.log('PASS solo',width,height,'five arcs, camera-relative turn, decay, low HP, fatal hit, tracking, respawn, round-ending kill')
    await page.close()

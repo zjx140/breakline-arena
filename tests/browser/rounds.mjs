@@ -6,6 +6,7 @@ import {fork} from 'node:child_process'
 import {chromium} from 'playwright-core'
 import {Match,STEP} from '../../src/match.js'
 import {tally,outcomeFor,INTERMISSION} from '../../src/rounds.js'
+import {qaEnv} from '../../scripts/qa-env.mjs'
 
 // Drive one real local WebSocket host. Keep the clock still between test
 // actions, then let the production tick decide each result and transition.
@@ -23,7 +24,8 @@ if(process.argv.includes('--host')){
     }else{
       for(let frame=0;frame<Math.round(advance/STEP);frame++)tick.call(this)
     }
-    process.send({round:this.round,roundCount:this.roundCount,intermission:this.intermission,finished:this.finished})
+    process.send({round:this.round,roundCount:this.roundCount,intermission:this.intermission,
+      breakSeconds:this.breakSeconds,ready:this.readyIds.length,finished:this.finished})
   }
   await import('../fixture-host.mjs')
 }else await run()
@@ -36,7 +38,7 @@ async function run(){
   const {port}=probe.address()
   await new Promise(resolve=>probe.close(resolve))
   const server=fork(new URL(import.meta.url),['--host'],{
-    cwd:new URL('../../',import.meta.url),windowsHide:true,env:{...process.env,PORT:String(port)},
+    cwd:new URL('../../',import.meta.url),windowsHide:true,env:{...qaEnv(),PORT:String(port)},
     stdio:['ignore','pipe','inherit','ipc']
   })
   const stopped=once(server,'exit')
@@ -44,7 +46,7 @@ async function run(){
   let browser
   try{
     await Promise.race([once(server.stdout,'data'),stopped.then(()=>assert.fail('Host failed to start'))])
-    browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
+    browser=await chromium.launch({channel:'chrome',env:qaEnv(),headless:true,args:['--enable-unsafe-swiftshader']})
     const send=async command=>{
       const reply=once(server,'message',{signal:AbortSignal.timeout(10000)})
       server.send(command)
@@ -103,6 +105,20 @@ async function run(){
       assert.equal(await p.isVisible('#hud'),false)
       assert.equal((await saved(p)).history.length,0)
     }
+    const votes=(people,done)=>Promise.all(people.map(p=>p.waitForFunction(([n,total])=>
+      document.querySelector('#roundReadyCount')?.textContent==='已确认 '+n+' / '+total&&
+      document.querySelectorAll('#roundRoster li.confirmed').length===n&&
+      document.querySelectorAll('#roundRoster li').length===total,[done,people.length])))
+    const vote=async(p,ready=true)=>{
+      await p.waitForSelector('#roundReady[aria-pressed="'+!ready+'"]:enabled')
+      if(p===b)await p.tap('#roundReady')
+      else await p.click('#roundReady')
+      await p.waitForSelector('#roundReady[aria-pressed="'+ready+'"]:enabled')
+    }
+    const time=(people,value)=>Promise.all(people.map(p=>p.waitForFunction(s=>
+      document.querySelector('#roundSeconds')?.textContent===s,value)))
+    const duel=[a,b]
+    assert.equal(INTERMISSION,180)
     const scores=[[60,0],[0,200],[50,50],[9,0],[450,450],[70,0],[1000,0],[5,0],[0,2000],[0,3400]]
     const earnings=(team,count)=>scores.slice(0,count).reduce((n,score)=>n+3600-score[1-team],0)
     let c,lateWallet
@@ -113,24 +129,55 @@ async function run(){
       if(i===9){assert.ok(state.finished);break}
       assert.equal(state.intermission,INTERMISSION)
       await Promise.all([waitBreak(a,i+1,outcomeFor(score,0)),waitBreak(b,i+1,outcomeFor(score,1))])
+      await votes(duel,0)
+      await time(duel,'03:00')
       if(!i){
+        await vote(a)
+        await votes(duel,1)
         await send({advance:2})
-        await a.waitForFunction(()=>document.getElementById('roundSeconds').textContent==='3')
+        await time(duel,'02:58')
         c=await join('迟来的队友',1,{width:800,height:490})
         await waitBreak(c,1,'win')
-        assert.equal(await c.textContent('#roundSeconds'),'3')
+        const trio=[a,b,c]
+        await time(trio,'02:58')
+        await votes(trio,1)
         assert.equal(await ledger(c),null)
-        // Pausing a network client must not hold the server at the boundary.
+        // A confirmation can be explicitly withdrawn, or cancelled by
+        // opening the armory. A paid kit costs nothing to retain.
+        await vote(a,false)
+        await votes(trio,0)
+        await vote(a)
+        await a.click('#roundGear')
+        await a.waitForSelector('#overlay [data-action=equip]:visible')
+        await votes(trio,0)
+        assert.equal(await a.textContent('#title'),'武器库')
+        await click(a,'equip')
+        await a.waitForSelector('#overlay',{state:'hidden'})
+        await Promise.all(trio.map(p=>vote(p)))
+        await votes(trio,3)
+        // The referee clock is stepped by the test. Before the next tick,
+        // pause on mobile, which must revoke that player's vote as well.
         await b.tap('#touchPause')
         await b.waitForSelector('[data-action=resume]')
-        await send({advance:INTERMISSION-2})
+        await votes(trio,2)
+        const expired=await send({advance:INTERMISSION-2})
+        assert.equal(expired.breakSeconds,0)
+        assert.equal(expired.round,1)
+        assert.equal(expired.ready,2)
+        await time(trio,'00:00')
+        await shot(a,'overtime')
+        assert.equal((await send({advance:4})).round,1)
+        assert.equal(await b.isVisible('[data-action=resume]'),true)
+        assert.equal(await ledger(c),null)
+        await b.tap('[data-action=resume]')
+        await vote(b)
+        await votes(trio,3)
+        assert.equal((await send({advance:STEP})).round,2)
         await waitRound(c,2)
         assert.equal(await c.textContent('#blueWins'),'1 胜')
         lateWallet=await ledger(c)
         assert.equal(lateWallet,null)
         assert.equal(await c.textContent('#hudCoins'),'13,000')
-        assert.equal(await b.isVisible('[data-action=resume]'),true)
-        await b.tap('[data-action=resume]')
         // Voluntarily leave before the second settlement. A page reload
         // alone would now keep this player on the team under AI control.
         await c.keyboard.press('p')
@@ -144,7 +191,11 @@ async function run(){
           await shot(a,'break')
           await shot(b,'break-mobile')
         }
-        await send({advance:INTERMISSION})
+        await Promise.all(duel.map(p=>vote(p)))
+        await votes(duel,2)
+        const next=await send({advance:STEP})
+        assert.equal(next.round,i+2)
+        assert.equal(next.ready,0)
       }
       await Promise.all([waitRound(a,i+2),waitRound(b,i+2)])
       if(i===1){

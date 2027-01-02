@@ -15,7 +15,8 @@ import {scorecard} from './settlement.js'
 import {getMap} from './maps.js'
 import {liftAccess,aimedButton} from './lifts.js'
 import {MouseLook} from './look-input.js'
-import {INTERMISSION,tally,outcomeFor} from './rounds.js'
+import {tally,outcomeFor} from './rounds.js'
+import {updateRoundPanel} from './round-panel.js'
 import {roundBreak} from './results.js'
 import {RoomTimeline} from './lan-sync.js'
 import {throwFrame} from './throw-pose.js'
@@ -40,7 +41,7 @@ function resetLook(){
 }
 const timeline=new RoomTimeline()
 const hitFeedback=[]
-let localBook,roomBook,waitingOrder,heldLife,lastBalance,order=0
+let localBook,roomBook,waitingOrder,heldLife,lastBalance,readyRequest,order=0
 let gameId
 function shopContext(inMatch=true){
   const wallet=inMatch?(localBook?.snapshot()??roomBook):null
@@ -48,6 +49,7 @@ function shopContext(inMatch=true){
   return {...(wallet??lobbyWallet(lobby.mode)),owned:inMatch?wallet?.owned??[]:[],inMatch,
     discount:!!(active&&me?.hp<=0&&me.spawnIn>0),between:!!(inMatch&&state?.intermission),
     selected:inMatch?(me?.next??wallet?.selected):null,
+    breakSeconds:inMatch&&state?.intermission?state.breakSeconds:undefined,
     seconds:inMatch&&socket&&me?.shopping?Math.ceil(me.shopTime-1e-8):0}
 }
 function holdShop(open){
@@ -121,7 +123,7 @@ function clearInput(){
   $('scores').hidden=true
 }
 function lock(){
-  if(touch||document.pointerLockElement===canvas)return
+  if(touch||state?.intermission||document.pointerLockElement===canvas)return
   try{
     const ok=canvas.requestPointerLock()
     ok?.catch(()=>{if(playing&&!paused)toast('点击画面锁定鼠标，也可按住鼠标拖动视角')})
@@ -134,10 +136,11 @@ function unlock(){
 }
 function pause(forGear=false) {
   if(!playing||paused)return
+  if(state.intermission&&(state.readyIds.includes(myId)||readyRequest?.ready))confirmRound(false)
   hitFeedback.length=0
   paused=true;clearInput();unlock()
   syncHearing()
-  if(socket&&me)send({type:'input',round:state.round,life:me.life,...input()})
+  if(socket&&me&&!state.intermission)send({type:'input',round:state.round,life:me.life,...input()})
   if(forGear)armory(true)
   else pauseMenu()
 }
@@ -438,11 +441,23 @@ function begin(){
 }
 function clearRound(){
   activeRound=0
+  readyRequest=null
   hitFeedback.length=0
   resultCue()
   $('roundBreak').hidden=$('roundStatus').hidden=true
   $('roundBreak').replaceChildren()
   $('game').classList.remove('series','between')
+}
+function confirmRound(ready){
+  if(!playing||paused||!state?.intermission||!me||me.bot||ready&&waitingOrder)return
+  const request={type:'roundReady',ready,round:state.round,seat:me.seat,life:me.life}
+  if(sim)sim.setReady(myId,request)
+  else{
+    if(socket?.readyState!==1)return
+    readyRequest={ready,sent:performance.now()}
+    send(request)
+  }
+  syncRound()
 }
 function syncRound(){
   const panel=$('roundBreak')
@@ -454,7 +469,9 @@ function syncRound(){
       view.reset()
       resultCue()
       sendTimer=life=0
+      if(!paused)lock()
     }
+    readyRequest=null
     activeRound=state.round
     panel.hidden=true
     panel.replaceChildren()
@@ -470,6 +487,7 @@ function syncRound(){
   if(panel.hidden){
     if(!view.closingShot){
       clearInput()
+      unlock()
       resetHud()
       $('toast').hidden=true
       // The last broadcast can contain live shots as well as silent history.
@@ -478,20 +496,22 @@ function syncRound(){
       $('game').classList.add('between')
       if(!paused)view.beginClosingShot(me,state.events)
     }
-    // Never hold the room or move the next round's starting time.
-    if(view.closingShot&&view.closingShot.elapsed+INTERMISSION-state.intermission<KILL_SHOT_SECONDS)return
+    if(view.closingShot&&state.breakIntro>view.closingShot.elapsed)return
     view.reset()
     const outcome=outcomeFor(state.score,me.team)
     panel.dataset.result=outcome
     panel.innerHTML=roundBreak(state,me,outcome,roundMoney(shopContext(),state))
+    $('roundMenu').onclick=()=>pause()
+    $('roundGear').onclick=()=>pause(true)
+    $('roundReady').onclick=()=>confirmRound(!state.readyIds.includes(myId))
     panel.hidden=false
     if(!paused)resultCue(outcome)
   }
-  // The authoritative countdown also works for a late join or a paused
-  // local game. No independent timeout can advance or restart the match.
-  const seconds=String(Math.ceil(state.intermission-1e-9))
-  if($('roundSeconds').textContent!==seconds)$('roundSeconds').textContent=seconds
-  panel.style.setProperty('--remaining',state.intermission/INTERMISSION)
+  // A request is not confirmation. Only the next referee snapshot can
+  // update another player's status or release the room.
+  if(readyRequest&&(state.readyIds.includes(myId)===readyRequest.ready||
+    performance.now()-readyRequest.sent>3000))readyRequest=null
+  updateRoundPanel(state,me,me.next??localBook?.selected??roomBook?.selected,readyRequest||waitingOrder)
 }
 function sync(){
   me=state.players[myId]
@@ -655,7 +675,7 @@ function run(ms){
       hud(shown,player,dt,tab,age,touch,vision,mode)
       if(roomLink)roomLink.health.rendered(started,performance.now()-started)
     }
-    if(state.intermission&&view.closingShot)view.drawClosingShot(INTERMISSION-state.intermission)
+    if(state.intermission&&view.closingShot)view.drawClosingShot(KILL_SHOT_SECONDS-state.breakIntro)
     if(state.finished){end();return}
   }
   frame=requestAnimationFrame(run)
@@ -677,8 +697,8 @@ document.addEventListener('pointerlockchange',()=>{
   resetLook()
   const prior=locked
   locked=document.pointerLockElement===canvas
-  if(prior&&!locked&&playing&&!paused)pause()
-  if(locked&&(!playing||paused))unlock()
+  if(prior&&!locked&&playing&&!paused&&!state?.intermission)pause()
+  if(locked&&(!playing||paused||state?.intermission))unlock()
 })
 document.addEventListener('pointermove',e=>{
   if(live()&&!touch&&!document.hidden&&locked&&document.pointerLockElement===canvas)mouse.collect(e)
@@ -723,6 +743,11 @@ document.addEventListener('keydown',e=>{
     return
   }
   if(!playing||paused)return
+  if(state?.intermission){
+    if(e.repeat)return
+    if(e.code==='KeyB'||e.code==='KeyP')pause(e.code==='KeyB')
+    return
+  }
   if(['Space','Tab','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault()
   if(e.repeat)return
   advanceSolo(e.timeStamp)

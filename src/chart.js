@@ -4,6 +4,7 @@ import {supplyLayout} from './supply-layout.js'
 import {equipment} from './gear.js'
 import {cloudRadius} from './utility.js'
 import {FLOOR,liftName,storey} from './lifts.js'
+import {recoveryMark,drawRecoveryMark} from './recovery-mark.js'
 
 const rect=(c,b)=>c.fillRect(b.x-b.w/2,b.z-b.d/2,b.w,b.d)
 function arrow(c,x,z,angle,color,size){
@@ -161,6 +162,12 @@ export function drawSupplies(c,stations=[],loot=[],y=0,clouds=[]){
     for(const d of [-.72,0,.72])c.fillRect(s.x+d-.22,s.z-.62,.44,1.24)
   }
   for(const item of loot){
+    const mark=recoveryMark(item.source)
+    if(mark){
+      drawRecoveryMark(c,mark,item.x,item.z,1.6)
+      if(Math.abs(y-item.y)>2)arrow(c,item.x+1.9,item.z,item.y>y?0:Math.PI,mark.color,.93)
+      continue
+    }
     const dropped=item.source==='drop'
     const mod=item.source==='mod'
     const limited=equipment[item.weapon]?.limited

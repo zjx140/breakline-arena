@@ -1,9 +1,10 @@
-import {Match,STEP,inputFor} from './match.js'
+import {Match,STEP,inputFor,validRecoveryTimer} from './match.js'
 import {getMap} from './maps.js'
 import {validLifts} from './lifts.js'
 import {RoomFeed} from './room-feed.js'
 import {validPlan} from './referee.js'
 import {RoundBook,quote,teamIncome} from './economy.js'
+import {validBreak} from './rounds.js'
 import {REJOIN_SECONDS,ROOM_WAIT_MS,TEAM_POINTS} from './rules.js'
 
 // The elected browser owns the only advancing Match. Other browsers
@@ -41,10 +42,13 @@ export class PeerRoom{
         !Number.isSafeInteger(frame.round)||frame.round<prior.round||frame.round>frame.roundCount||
         ![frame.players,frame.rounds,frame.score,frame.events,frame.loot,frame.stations,frame.projectiles,
           frame.pulses,frame.clouds,frame.explosions,h.books,h.members,h.reports].every(Array.isArray)||
-        frame.players.length!==10||h.members.length>10||
+        frame.players.length!==10||h.members.length>10||!validBreak(frame)||!validRecoveryTimer(h.recoveryIn)||
         frame.players.some((p,i)=>p?.id!==i||p.team!==Number(i>=5)||!Array.isArray(p.ammo))||
         h.books.some(b=>!Array.isArray(b)||!Array.isArray(b[1]?.receipts))||
-        h.members.some(m=>!Array.isArray(m)||!frame.players[m[1]]||!h.books.some(b=>b[0]===m[0])))return false
+        h.members.some(m=>!Array.isArray(m)||!frame.players[m[1]]||!h.books.some(b=>b[0]===m[0]))||
+        frame.readyIds?.some(id=>!h.members.some(([,slot,held])=>slot===id&&!held)))return false
+    if(prior.intermission&&frame.round===prior.round&&(!frame.intermission||
+      frame.intermission>prior.intermission||(frame.breakIntro??0)>(prior.breakIntro??0)))return false
     // A final kill can also produce the odd tick between two broadcasts.
     const extra=2*(frame.frame-prior.frame)-(frame.tick-prior.tick)
     if(prior.handover.waitMs!==undefined){
@@ -68,7 +72,7 @@ export class PeerRoom{
     const h=frame.handover
     const sim=Match.restore({...frame,tickNumber:frame.tick,eventSeq:h.eventSeq,nextEffect:h.nextEffect,
       opening:h.opening,loadouts:h.loadouts,reports:h.reports,
-      supplies:{loot:frame.loot,stations:frame.stations,waiting:h.waiting,nextId:h.nextId}})
+      supplies:{loot:frame.loot,stations:frame.stations,waiting:h.waiting,nextId:h.nextId,recoveryIn:h.recoveryIn}})
     const room=new PeerRoom(sim,transport)
     if(h.waitMs!==undefined)room.waitUntil=now+Math.max(0,Math.min(ROOM_WAIT_MS,h.waitMs)-sinceFrame)
     room.feed.frame=frame.frame
@@ -148,6 +152,10 @@ export class PeerRoom{
       return {type:'gearResult',order:msg.order,error:result.error,cost:result.cost}
     }
     if(msg.round!==undefined&&msg.round!==sim.round)return
+    if(msg.type==='roundReady'){
+      sim.setReady(id,msg)
+      return
+    }
     if(msg.type==='shop')sim.shop(id,msg)
     if(msg.type==='interact'){
       const message=sim.interact(id,msg)
@@ -176,6 +184,9 @@ export class PeerRoom{
   // and timers. Send only the missing simulation fields for a handover.
   broadcast(now){
     const {sim,transport,feed}=this
+    const revision=[sim.round,...Array.from(this.books.values(),b=>b.revision)].join('/')
+    const refresh=this.revision!==revision||[...this.cursors.values()].some(c=>!c.frame||c.frame!==feed.state?.frame)
+    if(!refresh&&feed.skipUnchangedBreak(sim))return
     // Freeze who earned this round before any late join or seat reuse.
     // Only ephemeral game routes and already-applied purchases travel.
     const report=sim.reports.at(-1)
@@ -193,7 +204,7 @@ export class PeerRoom{
     }
     feed.capture(sim)
     const frame=feed.state
-    const boundary=sim.finished||sim.intermission>0
+    const boundary=sim.finished||!!sim.intermission
     const h=frame.handover={
       members:Array.from(this.members,([key,m])=>[key,m.id,Math.max(0,m.until-now)])
     }
@@ -204,15 +215,16 @@ export class PeerRoom{
     if(transport.standbys)h.plan=transport.standbys(h.members,frame.frame,now)
     // Stable loadouts and settled scorecards can dwarf the live packet in
     // a long series. Refresh them on changes, new links and skipped frames.
-    const revision=[sim.round,...Array.from(this.books.values(),b=>b.revision)].join('/')
-    if(this.revision!==revision||sim.finished||frame.frame%60===0||[...this.cursors.values()].some(c=>c.frame!==frame.frame-1)){
+    const keyframe=sim.intermission?frame.frame>=(this.nextBreakFull??0):frame.frame%60===0
+    if(refresh||sim.finished||keyframe){
       this.revision=revision
+      if(sim.intermission)this.nextBreakFull=frame.frame+300
       h.books=Array.from(this.books,([key,b])=>[key,{...b.snapshot(),pending:b.pending}])
       h.reports=sim.reports
     }
     if(!sim.finished){
       const saved=sim.checkpoint()
-      Object.assign(h,{eventSeq:sim.eventSeq,nextEffect:sim.nextEffect,nextId:sim.supplies.nextId,
+      Object.assign(h,{eventSeq:sim.eventSeq,nextEffect:sim.nextEffect,nextId:sim.supplies.nextId,recoveryIn:sim.supplies.recoveryIn,
         waiting:sim.supplies.waiting,loadouts:saved.loadouts})
       if(h.books)h.opening=sim.opening
     }

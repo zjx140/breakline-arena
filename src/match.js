@@ -6,18 +6,20 @@ import {planFall} from './fall.js'
 import {travel,ray,cover,clearView} from './terrain.js'
 export {cover,clearView} from './terrain.js'
 import {equipment, gearList, current, validateGear, nameOf, modsOf, modeOf, focusScale, recoilScale, cores, coreOf, damageOf, hasSlot, firstSlot, EMPTY_SLOT} from './gear.js'
-import {Supplies,nearby} from './supplies.js'
+import {Supplies,nearby,RECOVERY_MAX_DELAY} from './supplies.js'
 import {launch,launchPulse,advanceEffects,advancePulses,fadeExplosions,flashAim,throwModes,PULSE_RADIUS} from './utility.js'
 import {rememberPose,forgetPose,recentAim,recentMotion,maxPoseSpan,readThrowFrame,throwOrigin} from './throw-pose.js'
 import {reflectionPath} from './ricochet.js'
 import {botInput,forgetBot} from './bots.js'
 import {STEP,TEAM_POINTS,MAX_HP,armorFor,RESPAWN,SPAWN_PROTECTION,resolveDamage,bonusSettings,streakBonus,STREAK_CAP,STREAK_START} from './rules.js'
-import {roundCount,ROUND_SECONDS,INTERMISSION} from './rounds.js'
+import {roundCount,ROUND_SECONDS,INTERMISSION,KILL_SHOT_SECONDS,AWAITING_READY,validBreak} from './rounds.js'
 import {RoundBook,SHOP_SECONDS,teamIncome} from './economy.js'
 import {roundResult,scorecard} from './settlement.js'
 
 export {STEP}
 export const DURATION=ROUND_SECONDS
+export const validRecoveryTimer=value=>value===undefined||
+  Number.isFinite(value)&&value>0&&value<=RECOVERY_MAX_DELAY
 export const clamp=(v,a,b)=>Math.min(b,Math.max(a,v))
 
 // Count complete simulation ticks, independent of the rendering cadence.
@@ -122,32 +124,37 @@ function impulse(p,w,mods) {
 }
 export class Match {
   static fromSettings({difficulty,mapId,bonusRule,roundCount}){
-    return new Match([0,1,2].includes(difficulty)?difficulty:1,mapId,bonusRule,Math.random,roundCount)
+    return new Match([0,1,2].includes(difficulty)?difficulty:1,mapId,bonusRule,undefined,roundCount)
   }
   // Memory-only handover. No sockets, input queue or private account data.
   checkpoint(){
     const {mapId,difficulty,bonusRule,roundCount,round,rounds,time,score,intermission,tickNumber,eventSeq,
       nextEffect,players,projectiles,pulses,clouds,explosions}=this
-    const {stations,loot,waiting,nextId}=this.supplies
+    const {stations,loot,waiting,nextId,recoveryIn}=this.supplies
     return {mapId,difficulty,bonusRule,roundCount,round,rounds,time,score,intermission,tickNumber,eventSeq,
-      nextEffect,players,projectiles,pulses,clouds,explosions,lifts:this.lifts,supplies:{stations,loot,waiting,nextId},
+      breakIntro:this.breakIntro,readyIds:this.readyIds.slice(),
+      nextEffect,players,projectiles,pulses,clouds,explosions,lifts:this.lifts,supplies:{stations,loot,waiting,nextId,recoveryIn},
       loadouts:players.map(p=>loadouts.get(p)),opening:this.opening,reports:this.reports}
   }
   static restore(saved){
     const match=Match.fromSettings(saved)
     if(match.mapId!==saved.mapId||!validLifts(match.level,saved.lifts)||saved.players.length!==10||saved.loadouts.length!==10||
        saved.players.some((p,i)=>p.id!==i||p.team!==Number(i>=5)||!Array.isArray(p.ammo))||
+       !validBreak(saved)||!validRecoveryTimer(saved.supplies.recoveryIn)||
        saved.round<1||saved.round>match.roundCount||saved.rounds.length>=match.roundCount)
       throw Error('战局存档无效')
     for(const key of ['round','rounds','time','score','intermission','tickNumber','eventSeq','nextEffect',
       'players','projectiles','pulses','clouds','explosions','opening','reports'])match[key]=saved[key]
     for(const key of ['stations','loot','waiting','nextId'])match.supplies[key]=saved.supplies[key]
+    if(saved.supplies.recoveryIn!==undefined)match.supplies.recoveryIn=saved.supplies.recoveryIn
+    match.breakIntro=saved.breakIntro??0
+    match.readyIds=saved.readyIds?.slice()??[]
     match.lifts=saved.lifts
     syncLifts(match.level,match.lifts)
     for(const p of match.players)loadouts.set(p,validateGear(saved.loadouts[p.id]))
     return match
   }
-  constructor(difficulty=1,mapId='harbor',bonusRule,random=Math.random,count=1) {
+  constructor(difficulty=1,mapId='harbor',bonusRule,random,count=1) {
     this.level=movingLevel(getMap(mapId))
     // Prepare static walking surfaces on map load, never on the frame
     // that brings the first casualty back into a firefight.
@@ -166,14 +173,23 @@ export class Match {
     this.startRound(random)
   }
   startRound(random){
+    if(this.players){
+      // Only an unattended simulation has no seats to confirm. An empty
+      // room with held seats must not charge offline players or run ahead.
+      if(!this.intermission||this.breakIntro||this.finished)return false
+      if(this.players.some(p=>!p.bot&&!this.readyIds.includes(p.id)))return false
+      if(!this.readyIds.length&&(this.books.size||this.breakSeconds))return false
+    }
     this.round=this.rounds.length+1
     this.intermission=0
+    this.breakIntro=0
+    this.readyIds=[]
     this.time=DURATION
     this.score=[TEAM_POINTS,TEAM_POINTS]
     this.lifts=freshLifts(this.level)
     this.liftHistory=this.lifts?[]:undefined
     syncLifts(this.level,this.lifts)
-    this.supplies=new Supplies(this.level,random)
+    this.supplies=new Supplies(this.level,random,this.supplies?.recoveryRandom)
     this.projectiles=[]
     this.pulses=[]
     this.clouds=[]
@@ -193,6 +209,7 @@ export class Match {
     }
     for(const p of this.players)p.roundBest=0
     this.opening=scorecard(this.players)
+    return true
   }
   clearBattlefield(){
     // Between rounds retain the roster and paid kits, not the combatants'
@@ -229,6 +246,7 @@ export class Match {
     const gear=this.intermission?(book.selected??validateGear(opts)):book.begin(this.round,opts)
     const p=actor(vacancy.id,{...gear,name:opts?.name},this.level,vacancy.seat+1)
     this.books.set(p.id,book)
+    this.unready(p.id)
     delete this.inputs[p.id]
     this.players[p.id]=p
     return p
@@ -241,16 +259,35 @@ export class Match {
     p.held=p.aim=p.queuedThrow=p.shopping=false
     p.press=0
     p.bot=seconds>0
-    if(p.bot)p.takeover=seconds
-    else delete p.takeover
+    if(p.bot){
+      this.unready(p.id)
+      p.takeover=seconds
+    }else delete p.takeover
   }
   leave(id) {
+    this.unready(id)
     const book=this.books.get(id)
     if(book)book.pending=null
     this.books.delete(id)
     this.supplies.releaseLimited(this.players[id])
     this.players[id]=actor(id,null,this.level,this.players[id].seat+1)
     delete this.inputs[id]
+  }
+  get breakSeconds(){return Math.max(0,this.intermission)}
+  unready(id){
+    if(this.readyIds.includes(id))this.readyIds=this.readyIds.filter(key=>key!==id)
+  }
+  setReady(id,request){
+    const p=this.players[id]
+    if(!this.intermission||this.finished||!Number.isInteger(id)||!p||p.bot||
+      request?.round!==this.round||typeof request.ready!=='boolean'||
+      (request.seat!==undefined&&request.seat!==p.seat)||
+      (request.life!==undefined&&request.life!==p.life)||
+      (request.revision!==undefined&&request.revision!==this.books.get(id)?.revision))return false
+    // Retries of the same command cannot toggle the state.
+    if(!request.ready)this.unready(id)
+    else if(!this.readyIds.includes(id))this.readyIds=[...this.readyIds,id].sort((a,b)=>a-b)
+    return true
   }
   shop(id,{life,round,open}){
     const p=this.players[id]
@@ -265,9 +302,10 @@ export class Match {
     if(!book||!p||this.finished||
       (request.round!==undefined&&request.round!==this.round)||
       (request.life!==undefined&&request.life!==p.life))return {error:'战局或复活状态已变化，请重新确认'}
-    const between=this.intermission>0
+    const between=!!this.intermission
     const result=book.plan(request,!between&&p.hp<=0&&p.spawnIn>0,request.cost,between)
     if(result.error)return result
+    if(between)this.unready(id)
     p.next=result.gear
     p.shopping=false
     return result
@@ -320,6 +358,7 @@ export class Match {
     const liftSamples=this.liftHistory?.some(cars=>cars.some(c=>c.phase!=='idle'||c.queue.length))?
       this.liftHistory.slice(1):undefined
     return {mapId:this.mapId,difficulty:this.difficulty,bonusRule:this.bonusRule,players,aimSamples,motionSamples,liftSamples,time,score,finished,round,roundCount,rounds:rounds.slice(),
+      readyIds:this.readyIds.slice(),breakIntro:this.breakIntro,breakSeconds:this.breakSeconds,
       tick:this.tickNumber,intermission,lifts:this.lifts,stations,loot,restocks,projectiles,pulses,clouds,bursts,explosions,events:this.events.splice(0)}
   }
   tick(dt=STEP) {
@@ -328,12 +367,20 @@ export class Match {
     this.tickNumber++
     if(this.intermission){
       fadeExplosions(this.explosions,dt)
-      if(this.intermission<=dt+1e-9)this.startRound(this.supplies.random)
-      else this.intermission-=dt
+      if(this.breakIntro>dt+1e-9){
+        this.breakIntro-=dt
+        return
+      }
+      dt=Math.max(0,dt-this.breakIntro)
+      this.breakIntro=0
+      this.intermission=this.breakSeconds<=dt+1e-9?AWAITING_READY:this.breakSeconds-dt
+      // Re-evaluate the live roster at the tick boundary. AI stand-ins
+      // cannot confirm for a returning player or block other humans.
+      this.startRound(this.supplies.random)
       return
     }
     this.time=this.time<=dt+1e-9?0:this.time-dt
-    this.supplies.advance(dt)
+    this.supplies.advance(dt,this.players)
     if(this.lifts)advanceLifts(this,dt)
     advanceEffects(this,dt)
     let returning
@@ -386,6 +433,9 @@ export class Match {
       this.reports.push(roundResult(this))
       if(!this.finished){
         this.intermission=INTERMISSION
+        this.breakIntro=this.players.some(p=>!p.bot&&p.hp<=0&&p.fall?.killer&&
+          (this.tickNumber-p.fall.tick)*STEP<KILL_SHOT_SECONDS)?KILL_SHOT_SECONDS:0
+        this.readyIds=[]
         this.clearBattlefield()
       }
     }
