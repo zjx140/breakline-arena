@@ -23,36 +23,66 @@ export function showConnectionProgress({done,total,retrying}){
   if($('joinProgress')&&total)meter($('joinProgress'),$('joinCount'),done,total,'人')
 }
 
-function networkStatus(gate,expired){
-  const complete=gate?.ready&&!gate.pending
-  const checking=gate?.pending
-  const pending=!gate?.ready
-  $('meshStatus').classList.toggle('connected',!!complete)
-  $('meshLabel').textContent=complete?(gate.total?'全员已直连':'等待队友加入'):
-    gate?.final?'开局直连复核':pending?'正在建立直连':'正在确认名单'
-  if(gate?.total)meter($('meshProgress'),$('meshCount'),gate.done,gate.total,'对')
-  else{
-    const bar=$('meshProgress')
-    bar.max=1
-    if(complete)bar.value=1
-    else bar.removeAttribute('value')
-    const label=complete?'单人就绪':'连接中'
-    bar.setAttribute('aria-valuetext',label)
-    $('meshCount').textContent=label
+let countdown,shownTarget
+function playFilm(){
+  const film=$('battleFilm')
+  if(!film.getAttribute('src'))film.src=film.dataset.src
+  film.muted=true
+  film.play().catch(()=>{if(film.paused)$('filmToggle').textContent='播放短片'})
+}
+
+export function hideLoading(){
+  cancelAnimationFrame(countdown)
+  shownTarget=null
+  $('battleLoading').hidden=true
+  $('battleFilm').pause()
+}
+
+export function showLoading({mapId,done,total,target,preparing,offline}){
+  const panel=$('battleLoading')
+  if(panel.hidden){
+    const map=getMap(mapId)
+    $('loadMap').textContent=map.name
+    panel.style.setProperty('--load-art','url("'+art[map.id]+'")')
+    panel.hidden=false
+    // Leave the map visible while decoding, or if autoplay is unavailable.
+    $('battleFilm').hidden=true
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)playFilm()
+    else $('filmToggle').textContent='播放短片'
   }
-  $('waitTimeLabel').textContent=expired?'入场已截止':gate?.final?'名单已确认':'入场倒计时'
-  $('waitTitle').textContent=checking?(pending?'等待直连完成':'正在准备开局'):'等待玩家加入'
-  $('startRoom').disabled=!complete
-  $('startRoom').querySelector('strong').textContent=complete?'立即开始':pending?'连接中':'准备开局'
-  $('waitForHost').textContent=complete?'房主可提前开始':'等待全员直连'
-  $('waitNotice').textContent=gate?.ticket?'全员直连完成，正在同步开局。':checking&&pending?'正在自动重试，全员直连完成后自动开始。':
-    complete?'满 10 人或倒计时结束自动开始，空位由 AI 补齐。':
-    pending?'连接未齐时自动重试，全员连通后才能开局。':'正在核对房间名单，比赛尚未计时。'
+  const bar=$('meshProgress')
+  bar.max=total||1
+  bar.value=offline?0:total?done:1
+  const progress=Math.round(bar.value*100/bar.max)+'%'
+  $('loadPercent').textContent=progress
+  $('meshCount').textContent=offline?'等待网络恢复':total?done+' / '+total+' 对直连':'单人战局'
+  bar.setAttribute('aria-valuetext',$('meshCount').textContent+' · '+progress)
+  $('meshStatus').classList.toggle('connected',!offline&&done===total)
+  if(target!=null&&target===shownTarget)return
+  cancelAnimationFrame(countdown)
+  shownTarget=target
+  if(target==null){
+    $('meshLabel').textContent=offline?'网络已断开':done<total?'正在建立直连':preparing?'正在准备地图':'正在同步开战时间'
+    return
+  }
+  function tick(){
+    const remaining=Math.ceil((target-performance.now())/1000)
+    $('meshLabel').textContent=remaining>0?'全员就绪 · '+remaining+' 秒后开战':'全员就绪'
+    if(remaining>0)countdown=requestAnimationFrame(tick)
+  }
+  tick()
 }
 export function initWaitingRoom(options){
   art=options.art
   tiers=options.tiers
   $('waitBrand').innerHTML=document.querySelector('#lobby .brand').innerHTML
+  $('loadBrand').innerHTML=$('waitBrand').innerHTML
+  const film=$('battleFilm')
+  film.onplaying=()=>{film.hidden=false;$('filmToggle').textContent='暂停短片'}
+  film.onpause=()=>{$('filmToggle').textContent='播放短片'}
+  film.onerror=()=>{film.hidden=true;$('filmToggle').hidden=true}
+  $('filmToggle').onclick=()=>film.paused?playFilm():film.pause()
+  $('leaveLoading').onclick=options.leave
   $('startRoom').onclick=()=>options.launch()
   $('leaveRoom').onclick=options.leave
   $('copyRoom').onclick=async()=>{
@@ -72,22 +102,21 @@ export function initWaitingRoom(options){
   }
 }
 
-function team(name,slots,required){
+function team(name,slots){
   $('wait'+name+'Count').textContent=slots.filter(p=>p&&!p.held).length+' / '+slots.length
   $('wait'+name).innerHTML=slots.map((player,i)=>{
     const position='<span class="wait-number">0'+(i+1)+'</span>'
     if(!player)return '<li class="wait-empty">'+position+'<span>等待加入</span><b aria-hidden="true">＋</b></li>'
     const role=player.held?'<small class="wait-held">掉线保留</small>':
       player.host?'<small class="wait-host">'+icon('crown')+'房主</small>':
-      player.links<required?'<small class="wait-linking" aria-label="直连进度">'+player.links+' / '+required+'</small>':
-        '<span class="wait-online" aria-label="已连接">'+icon('check')+'</span>'
+      '<span class="wait-online" aria-label="已入座">'+icon('check')+'</span>'
     return '<li'+(player.self?' class="wait-self"':'')+'>'+position+
       '<b class="wait-name" title="'+esc(player.name)+'">'+esc(player.name)+'</b>'+
       (player.self?'<small class="wait-you">我</small>':'')+role+'</li>'
   }).join('')
 }
 
-export function showWaitingRoom({code,seconds,mapId,difficulty,roundCount,seats,host,gate}){
+export function showWaitingRoom({code,seconds,mapId,difficulty,roundCount,seats,host,pending}){
   const panel=$('waitingRoom')
   if(panel.hidden){
     lastRoster=null
@@ -97,18 +126,27 @@ export function showWaitingRoom({code,seconds,mapId,difficulty,roundCount,seats,
     $('waitCode').textContent=code
     panel.style.setProperty('--wait-art','url("'+art[map.id]+'")')
     panel.hidden=false
+    // Fetch once while assembling so even a short load can play immediately.
+    const film=$('battleFilm')
+    if(!film.getAttribute('src')&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      film.preload='auto'
+      film.src=film.dataset.src
+    }
   }
   $('waitTime').textContent=clock(seconds)
   $('waitProgress').style.transform='scaleX('+seconds*1000/ROOM_WAIT_MS+')'
   $('startRoom').hidden=!host
   $('waitForHost').hidden=host
-  const roster=JSON.stringify([seats,gate,seconds===0])
+  const starting=pending||seconds===0||seats.length===ROOM_SIZE
+  $('waitTitle').textContent=starting?'正在确认名单':'等待玩家加入'
+  $('waitTimeLabel').textContent=seconds?'入场倒计时':'入场已截止'
+  $('startRoom').disabled=!!starting
+  $('startRoom').querySelector('strong').textContent=starting?'准备载入':'立即开始'
+  const roster=JSON.stringify(seats)
   if(roster===lastRoster)return
   lastRoster=roster
-  networkStatus(gate,seconds===0)
   const positions=Array.from({length:ROOM_SIZE},(_,i)=>seats.find(p=>p.id===i))
-  const required=gate?gate.ids.length-1:0
-  team('Blue',positions.slice(0,ROOM_SIZE/2),required)
-  team('Red',positions.slice(ROOM_SIZE/2),required)
+  team('Blue',positions.slice(0,ROOM_SIZE/2))
+  team('Red',positions.slice(ROOM_SIZE/2))
   $('waitCount').textContent=seats.filter(p=>!p.held).length+' / '+ROOM_SIZE
 }

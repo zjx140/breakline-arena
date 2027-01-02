@@ -25,7 +25,7 @@ try{
   const errors=[]
   let ice=0,mapped=0,welcomes=0,continued=0,start=0,signalBytes=0
   let parked=0,leases=0,inPlay=false,polls=0,historyReads=0
-  let roster=0,returnMs=0,recovered=false,entryAt
+  let roster=0,returnMs=0,recovered=false,entryAt,locked=false
   const parkSizes=[],live=new Set()
   const calls={},downloads=[]
   function countRequest(path){
@@ -71,15 +71,15 @@ try{
       ice++
       if(m.candidate.includes(' typ srflx'))mapped++
     }
-    if(m.type==='peers')roster=m.ids.length
+    if(m.type==='peers'){roster=m.ids.length;locked=!!m.started}
     if(m.type==='parked'){
-      if(multi&&(!m.epoch||m.interval!==Math.min(4000*roster,15000)||m.delay<=0||m.delay>m.interval))
+      if(multi&&(!m.epoch||m.interval!==(locked?Math.min(4000*roster,15000):4000)||m.delay<=0||m.delay>m.interval))
         errors.push('Wrong lease schedule')
       parked++
       parkSizes.push(roster)
       console.log(role,'idle signaling at',Math.round((Date.now()-start)/1000),'seconds, players',roster)
     }
-    if(!['hello','welcome','offer','answer','ice','peers','dial','lead','standbys','alive','away','done','exit','park','parked','launch'].includes(m.type)||
+    if(!['hello','welcome','offer','answer','ice','peers','dial','lead','standbys','alive','away','done','exit','park','parked','launch','running'].includes(m.type)||
        /"(players|handover|yaw|approval_key|approvalKey|password|balance)":/.test(payload))
       errors.push('Unexpected signaling '+m.type)
     })
@@ -120,7 +120,7 @@ try{
     assert.equal(welcomes,0)
     console.log('QA_FULL_REJECTED',index)
   }else{
-  await page.waitForSelector('#waitingRoom:visible,#game:visible',{timeout:30000}).catch(async e=>{
+  await page.waitForSelector('#waitingRoom:visible,#battleLoading:visible,#game:visible',{timeout:30000}).catch(async e=>{
     console.log('Failed to join',await page.innerText('#toast'),{ice,mapped,signalBytes})
     throw e
   })
@@ -131,14 +131,12 @@ try{
     await waitForPark(first?1:seats-1)
     await writeFile('/tmp/ready','parked')
   }else if(first)await writeFile('/tmp/ready','ready')
-  if(multi){
-    await page.waitForFunction(n=>window.openChannelCount()===n,seats-1,{timeout:110000,polling:500})
-    if(seats===10&&index===seats)await writeFile('/tmp/full','10')
-  }
   if(first&&seats<10){
     await page.waitForFunction(n=>document.getElementById('waitCount').textContent===n+' / 10',seats,{timeout:85000})
     await page.click('#startRoom')
   }
+  await page.waitForSelector('#battleLoading:visible',{timeout:120000})
+  if(seats===10&&index===seats)await writeFile('/tmp/full','10')
   await page.waitForSelector('#game:visible',{timeout:130000})
   const entry=await page.evaluate(()=>window.directStats.entry)
   const required=seats*(seats-1)/2
@@ -206,6 +204,8 @@ try{
   const wallet=await page.evaluate(async()=> (await (await fetch('/api/session')).json()).wallet)
   const match=wallet.results[0]
   const stats=await page.evaluate(()=>window.directStats)
+  assert.equal(stats.early,0)
+  assert.ok(stats.loadingAt<stats.entryAt&&stats.drawnAt>=stats.entryAt)
   console.log(role,'final',match?.id,match?.rounds.map(r=>r.score),{...stats,ice,mapped,signalBytes,welcomes,continued,balance:wallet.balance})
   assert.equal(wallet.career.completed,1)
   assert.equal(match.rounds.length,rounds)
@@ -237,6 +237,7 @@ try{
   const downloaded=(await Promise.all(downloads)).reduce((a,b)=>a+b,(await response.body()).byteLength)
   console.log('QA_RESULT '+JSON.stringify({role,index,seats,pairs:pairs.length,game:match.id,score:match.rounds.map(r=>r.score),
     entryMs,returnMs,recovered,parkSizes,calls,downloaded,seconds:match.rounds[0].duration,
+    entryAt:stats.entryAt,frameAt:stats.frameAt,drawnAt:stats.drawnAt,early:stats.early,videoFrames:stats.videoFrames,
     humans:match.rounds[0].players.filter(p=>!p.bot&&!p.standIn).length,bytes:stats.bytes,
     delta:stats.deltas,keyframes:stats.keyframes,continued,parked,leases,polls,historyReads,signalBytes,mapped,balance:wallet.balance}))
   await fresh.close()

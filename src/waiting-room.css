@@ -55,7 +55,6 @@
 .wait-host,.wait-held{color:#ffbc78;font-weight:700;gap:6px}
 .wait-online{color:#76e7c0}
 .wait-online svg{width:1.1em}
-.wait-linking{color:var(--ice);margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
 .connection-meter{
   --link-color:var(--ice);display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;
   align-items:center;min-height:36px;color:var(--link-color);font-size:15px;font-weight:700
@@ -131,8 +130,6 @@
 @media(max-height:620px) and (min-width:541px){
   #waitingRoom{padding-block:6px;padding-inline:max(3vw,env(safe-area-inset-left),env(safe-area-inset-right))}
   .wait-shell{gap:clamp(4px,1.4vh,9px)}
-  #meshStatus{min-height:18px;font-size:13px;gap:10px}
-  #meshProgress{height:6px}
   .wait-banner{min-height:clamp(58px,18vh,112px);padding:5px 20px 7px}
   .wait-heading{gap:3px}
   #waitTitle{font-size:clamp(20px,5.8vh,31px);gap:8px}
@@ -152,4 +149,54 @@
   .wait-shell{gap:3px}
   .wait-banner{min-height:54px;padding-block:3px 5px}
   .wait-team h3{min-height:24px}
+}
+
+/* The film is decorative. A cached map image remains underneath it. */
+#battleLoading{
+  position:fixed;inset:0;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;
+  justify-content:space-between;background:#09192e var(--load-art) center/cover;
+  padding:max(4vh,env(safe-area-inset-top)) max(4.6vw,env(safe-area-inset-right)) max(6.8vh,env(safe-area-inset-bottom)) max(4.6vw,env(safe-area-inset-left))
+}
+#battleFilm,#battleLoading:after{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#battleFilm{object-fit:cover;z-index:-2}
+#battleLoading:after{
+  z-index:-1;content:"";
+  background:linear-gradient(180deg,#061327a6,transparent 25%,transparent 52%,#071429a8 76%,#020a18f5),
+    linear-gradient(90deg,#07162927,transparent 55%,#07162927)
+}
+.load-tools,.load-lower,.load-destination div,.load-caption,.load-detail{display:flex;align-items:center;gap:12px}
+.load-tools .brand{margin-right:auto}
+.load-tools button{color:white;border:1px solid #ffffff4a;background:#051324b8;padding:0 16px;border-radius:3px;font-size:14px}
+.load-tools button:hover{background:#132942;color:var(--ice)}
+.load-lower{justify-content:space-between;align-items:flex-end}
+.load-destination div{font-size:clamp(13px,1.2vw,19px);letter-spacing:.18em;font-weight:700;gap:6px}
+.load-destination i{color:var(--orange)}
+#loadMap{display:block;margin-top:10px;font-size:clamp(34px,4.3vw,68px);font-weight:950;letter-spacing:.04em;line-height:1.16;transform:skew(-9deg);text-shadow:0 4px 24px #06132766}
+#meshStatus{width:clamp(320px,33vw,520px);text-shadow:0 1px 7px #061327}
+.load-caption,.load-detail{justify-content:space-between}
+.load-caption{align-items:baseline;font-size:clamp(17px,1.6vw,25px);letter-spacing:.11em}
+#loadPercent{font:italic 900 clamp(32px,3.7vw,56px)/1 'Segoe UI',Arial,sans-serif;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+#meshProgress{display:block;appearance:none;height:9px;width:100%;margin:13px 0 10px;border:0;background:#ffffff42;--fill:var(--orange);accent-color:var(--fill);transform:skew(-19deg)}
+#meshProgress::-webkit-progress-bar{background:transparent}
+#meshProgress::-webkit-progress-value{background:var(--fill)}
+#meshProgress::-moz-progress-bar{background:var(--fill)}
+.connected #meshProgress{--fill:#6ff7d6}
+.load-detail{color:#dae9f7;font-size:clamp(13px,1.08vw,17px);font-variant-numeric:tabular-nums}
+#meshLabel{color:#fff;font-weight:650}
+#meshCount{white-space:nowrap}
+@media(max-width:680px){
+  .load-tools{gap:7px}
+  .load-tools button{padding:0 10px;gap:6px;font-size:13px}
+  .load-lower{flex-direction:column;align-items:flex-start;gap:28px}
+  #meshStatus{width:min(100%,390px);align-self:flex-end}
+}
+@media(max-height:450px) and (min-width:490px){
+  #battleLoading{padding-block:3vh 5vh}
+  .load-lower{flex-direction:row;align-items:flex-end;gap:12px}
+  .load-destination div{font-size:12px}
+  #loadMap{font-size:clamp(21px,4vw,32px)}
+  #meshStatus{width:clamp(247px,42vw,345px)}
+  .load-detail{font-size:12px;gap:5px}
+  #loadPercent{font-size:28px}
+  #meshProgress{margin:9px 0;height:6px}
 }

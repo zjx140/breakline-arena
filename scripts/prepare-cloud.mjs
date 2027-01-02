@@ -13,7 +13,7 @@ const write=(name,data)=>writeFile(join(stage,name),data)
 const files=[]
 const html=(await readFile('index.html','utf8'))
   .replace('<head>','<head><meta name="breakline-center" content="1">')
-  .replace(/data:image\/(png|webp);base64,([A-Za-z0-9+/=]+)/g,(_,format,body)=>{
+  .replace(/data:(?:image|video)\/(png|webp|mp4);base64,([A-Za-z0-9+/=]+)/g,(_,format,body)=>{
     const url='/art/'+createHash('sha256').update(body).digest('hex')+'.'+format
     files.push(write('public'+url,Buffer.from(body,'base64')))
     return url

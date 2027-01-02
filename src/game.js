@@ -9,7 +9,7 @@ import {resetHud,hud,onEvent,inventoryNotice,shownTarget} from './hud.js'
 import {resetStreaks} from './streak.js'
 import {RESPAWN,REJOIN_SECONDS} from './rules.js'
 import {RoomLink} from './room-link.js'
-import {showWaitingRoom,joiningMeter,showConnectionProgress} from './waiting-room.js'
+import {showWaitingRoom,joiningMeter,showConnectionProgress,showLoading,hideLoading} from './waiting-room.js'
 import {randomId} from './peer-mesh.js'
 import {scorecard} from './settlement.js'
 import {getMap} from './maps.js'
@@ -158,6 +158,7 @@ function leave(){
   roomLink?.stop(true)
   roomLink=null
   $('waitingRoom').hidden=true
+  hideLoading()
   matchPresence(false)
   unlock();clearInput();closeDialog()
   timeline.reset()
@@ -272,8 +273,8 @@ function start(replay,{cheap=false,authorized=false,target}={}){
     mapId:getMap(replay?.mapId??s.mapId).id,bonusRule:replay?.bonusRule??s.bonusRule,roundCount:replay?.roundCount??s.roundCount}
   if(lobby.mode){
     waiting=true
-    modal('joining','正在建立 P2P 直连','<p id="joinHint">房间 #'+lobby.room+' · 正在获取房间名单，等待全员直连。</p>'+
-      joiningMeter()+'<button class="plain" data-action="close">取消</button>',{close:leave})
+    modal('joining',returning?'正在重新连接':'正在进入房间','<p id="joinHint">房间 #'+lobby.room+' · 正在获取房间名单。</p>'+
+      (returning?joiningMeter():'')+'<button class="plain" data-action="close">取消</button>',{close:leave})
     const account=cloud.user?.id
     roomLink=new RoomLink({...(centered?{account,listed:s.listed===true,...target}:{playerKey:playerId()}),...config,returning,affordable:bill.total<=bank.balance},{
       socket:ws=>{socket=ws},
@@ -286,12 +287,34 @@ function start(replay,{cheap=false,authorized=false,target}={}){
       },
       waiting:data=>{
         if($('waitingRoom').hidden){
+          hideLoading()
           closeDialog()
           $('lobby').hidden=$('backdrop').hidden=true
           matchPresence(true)
           syncMusic()
         }
         showWaitingRoom(data)
+      },
+      loading:data=>{
+        if($('battleLoading').hidden){
+          closeDialog()
+          $('lobby').hidden=$('backdrop').hidden=$('waitingRoom').hidden=true
+          matchPresence(true)
+          syncMusic()
+        }
+        showLoading(data)
+      },
+      prepare:async(packet,id)=>{
+        const link=roomLink
+        await new Promise(requestAnimationFrame)
+        if(link!==roomLink||link.closed||!link.loading)return
+        view.setMap(packet.mapId)
+        // Compile and draw the actual spawn scene behind the film. This
+        // snapshot is frozen and never feeds controls or the match clock.
+        const p=packet.players[id]
+        view.draw(packet,p,0,p.yaw,p.pitch)
+        view.renderer.getContext().finish()
+        await new Promise(requestAnimationFrame)
       },
       interrupted:reconnecting,
       countdown:seconds=>{$('rejoinSeconds').textContent=seconds},
@@ -313,6 +336,7 @@ function reconnecting(){
   playing=paused=false
   waiting=true
   $('waitingRoom').hidden=true
+  hideLoading()
   cancelAnimationFrame(frame)
   clearRound()
   clearInput()
@@ -397,6 +421,7 @@ function begin(){
   }
   waiting=false;playing=true;paused=false
   $('waitingRoom').hidden=true
+  hideLoading()
   closeDialog()
   matchPresence(!!lobby.mode)
   $('backdrop').hidden=$('lobby').hidden=true

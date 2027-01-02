@@ -42,6 +42,12 @@ test('replaced paths revoke the final acknowledgement for the entire group',()=>
   assert.ok(!validGate({...complete,done:2},'red'))
   assert.ok(!validGate({...complete,counts:[1,1]},'red'))
   assert.ok(!validGate(complete,'visitor'))
+  const start={serial:7,committed:true,confirmed:true,targets:[3001,42134,8219]}
+  assert.ok(validGate({...complete,start},'blue'))
+  for(const invalid of [null,{}, {...start,targets:[12,34]}, {...start,targets:[NaN,1,2]},
+    {...start,serial:-1},{...start,committed:'yes'},{...start,committed:false}])
+    assert.ok(!validGate({...complete,start:invalid},'blue'))
+  assert.ok(!validGate({...complete,ticket:undefined,start},'blue'))
   gate.record('blue',gate.round,rows[1],10,gate.ticket)
   gate.record('red',gate.round,rows[2],10,key(99))
   assert.equal(gate.acknowledged('host'),false)

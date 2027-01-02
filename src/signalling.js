@@ -1,5 +1,7 @@
 import {createHash,randomBytes} from 'node:crypto'
-import {REJOIN_SECONDS,ROOM_SIZE,ROOM_WAIT_MS} from './rules.js'
+import {REJOIN_SECONDS,ROOM_SIZE,ROOM_WAIT_MS,bonusSettings} from './rules.js'
+import {nameOf} from './gear.js'
+import {roundCount} from './rounds.js'
 import {protocol,stunUrl,directDescription,directCandidate} from './direct.js'
 import {sameRoster} from './mesh-gate.js'
 
@@ -11,6 +13,18 @@ const accountKey=account=>createHash('sha256').update('account:'+account.id).dig
 const routeFor=(room,key)=>createHash('sha256').update(room.game+key).digest('hex').slice(0,32)
 const send=(ws,msg)=>{if(ws.readyState===1)ws.send(JSON.stringify(msg))}
 const remaining=room=>room.started?0:Math.max(0,Math.min(ROOM_WAIT_MS,(room.startAt??0)-Date.now()))
+const slotOrder=[0,5,1,6,2,7,3,8,4,9]
+function seatFor(room,id){
+  const used=new Set([...room.peers.values()].map(p=>p.slot))
+  const free=slotOrder.filter(i=>!used.has(i))
+  const blue=free.filter(i=>i<5),red=free.filter(i=>i>=5)
+  return room.lineup?.[id]??(blue.length>=red.length?blue[0]:red[0])
+}
+function publicRules(r={}){
+  return {mapId:typeof r?.mapId==='string'?r.mapId.slice(0,24):'harbor',
+    roundCount:roundCount(r?.roundCount),difficulty:[0,1,2].includes(r?.difficulty)?r.difficulty:1,
+    bonusRule:bonusSettings(r?.bonusRule)}
+}
 
 export class SignalRooms{
   rooms=new Map()
@@ -37,7 +51,7 @@ export class SignalRooms{
     const waiting=remaining(room)>0
     return {code:room.code,listing:room.listing,mapId:room.details?.mapId,rounds:room.details?.rounds,
       host:room.peers.get(room.leader)?.nickname,humans:room.peers.size,waiting,
-      ...(!waiting&&!room.started?{connecting:true}:{}),
+      ...(!waiting&&!room.live?{connecting:true}:{}),
       free:waiting?Math.max(0,ROOM_SIZE-used):Number(!!this.hold(room,key))}
   }
   presence(key,account){
@@ -94,8 +108,18 @@ export class SignalRooms{
           // joining while the host sleeps must take part in the check.
           if(room.started||!sameRoster(m.ids,room.peers))return this.roster(room)
           room.started=true
+          room.lineup=Object.fromEntries([...room.peers].map(([key,p])=>[key,p.slot]))
+          // A parked lobby has no RTC channels to wake its neighbors.
+          // Invalidate all old lobby leases' roster versions together.
+          if(this.network.parkAfter)room.epoch=token()
           // A player absent at launch never spawned or paid an entry fee.
           for(const [key,hold] of this.holds)if(hold.room===room)this.holds.delete(key)
+          return this.roster(room)
+        }
+        if(!room.started)return
+        if(m.type==='running'){
+          if(ws.id!==room.leader||m.term!==room.term||room.live)return
+          room.live=true
           return this.roster(room)
         }
         if(m.type==='standbys'){
@@ -167,12 +191,14 @@ export class SignalRooms{
       // directory may shorten a remaining wait, never grant a new 3 min.
       const duration=valid(m.game)?(Number.isSafeInteger(m.waitMs)?Math.max(0,Math.min(m.waitMs,ROOM_WAIT_MS)):0):ROOM_WAIT_MS
       room={code,protocol,listing:token(),game:valid(m.game)?m.game:token(),peers:new Map(),restoring:valid(m.game),
-        startAt:Date.now()+duration,started:duration===0,
+        startAt:Date.now()+duration,started:duration===0,live:valid(m.game)&&m.waitMs===undefined,
+        rules:publicRules(m.rules),
         term:valid(m.game)&&Number.isSafeInteger(m.term)?m.term:1,leader:valid(m.game)&&valid(m.leader)?m.leader:null}
     }
     const id=routeFor(room,key)
     const held=this.hold(room,key)
     if(!room.peers.has(id)&&this.seats(room,key)>=ROOM_SIZE)return ws.close(4001,'房间已满，掉线席位暂时保留')
+    if(room.lineup&&!Object.hasOwn(room.lineup,id))return ws.close(4001,'战局已开始，入场已截止')
     if(!remaining(room)&&!m.game&&!room.peers.has(id)&&!held)
       return ws.close(4001,'战局已开始，仅限掉线玩家重连')
     let grant
@@ -185,7 +211,8 @@ export class SignalRooms{
   }
   attach(ws,m,room,key,id,prior,grant){
     const {code}=room
-    if(grant)ws.nickname=grant.nickname
+    ws.nickname=grant?.nickname??nameOf(m.nickname)
+    const slot=prior?.room===room?prior.slot:undefined
     this.rooms.set(code,room)
     const continued=!!prior&&m.game===room.game&&prior.room===room&&m.instance===prior.instance
     if(prior){
@@ -200,6 +227,7 @@ export class SignalRooms{
     ws.key=key
     ws.id=id
     ws.instance=m.instance
+    ws.slot=slot??seatFor(room,id)
     if(m.watch)ws.aliveAt=Date.now()
     ws.room=room
     this.holds.delete(key)
@@ -224,16 +252,20 @@ export class SignalRooms{
     }
     const network=this.authority?{protocol,stun:this.network.stun,renewAfter:this.network.renewAfter,
       parkAfter:this.network.parkAfter,continued,nickname:ws.nickname}:{}
-    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term,...network,waitMs:remaining(room),started:room.started,
+    send(ws,{type:'welcome',id,game:room.game,leader:room.leader,term:room.term,...network,waitMs:remaining(room),started:room.started,live:room.live,
       paid:grant?.paid?.length?grant.paid:undefined})
     this.roster(room,id)
   }
   roster(room,attached){
     const msg={type:'peers',ids:[...room.peers.keys()],leader:room.leader,term:room.term}
     if(room.started)msg.started=true
+    if(room.live)msg.live=true
+    msg.rules=room.rules
+    msg.waitMs=remaining(room)
+    msg.slots=Object.fromEntries([...room.peers].map(([id,p])=>[id,p.slot]))
     if(this.network.parkAfter)Object.assign(msg,{epoch:room.epoch,attached})
     if(room.plan)msg.plan=room.plan
-    if(this.authority)msg.names=Object.fromEntries([...room.peers].map(([id,p])=>[id,p.nickname]))
+    msg.names=Object.fromEntries([...room.peers].map(([id,p])=>[id,p.nickname]))
     for(const peer of room.peers.values())send(peer,msg)
   }
   remove(ws,explicit=false){
@@ -252,7 +284,11 @@ export class SignalRooms{
       // transfer authority over their live WebRTC links, even offline.
       if(room.leader===ws.id){
         room.leader=room.plan?.ids.find(id=>room.peers.has(id))??room.peers.keys().next().value
-        room.provisional=true
+        room.provisional=!!room.live
+        if(!room.live){
+          room.term++
+          room.plan=null
+        }
         if(this.rooms.get(room.code)===room)this.authority?.lead(room)
       }
       this.roster(room)

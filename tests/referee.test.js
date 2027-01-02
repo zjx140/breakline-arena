@@ -98,6 +98,8 @@ test('directory honors only the referee order and skips two failed routes in eit
       return ws
     })
     const [leader,early,,second,first]=peers,room=leader.room
+    leader.emit('message',JSON.stringify({type:'launch',term:1,ids:peers.map(p=>p.id)}))
+    leader.emit('message','{"type":"running","term":1}')
     const publish=(ws,ids,version=5,term=1)=>ws.emit('message',JSON.stringify({type:'standbys',term,ids,version}))
     publish(leader,[first.id,second.id])
     publish(early,[early.id],20)
@@ -124,6 +126,8 @@ test('the directory skips an offline client and a frozen reserve even if its soc
     return ws
   })
   const [old,first,,second]=users,room=old.room
+  old.emit('message',JSON.stringify({type:'launch',term:1,ids:users.map(p=>p.id)}))
+  old.emit('message','{"type":"running","term":1}')
   old.emit('message',JSON.stringify({type:'standbys',term:1,version:8,ids:[first.id,second.id]}))
   old.emit('message','{"type":"away"}')
   assert.equal(room.leader,first.id)

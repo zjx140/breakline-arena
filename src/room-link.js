@@ -3,6 +3,7 @@ import {MatchClock} from './match.js'
 import {PeerRoom} from './peer-room.js'
 import {PeerMesh,randomId} from './peer-mesh.js'
 import {MeshGate,sameRoster,validGate} from './mesh-gate.js'
+import {StartSync,scheduleAt} from './start-sync.js'
 import {BackupPlan,PeerHealth,priorities,validPlan} from './referee.js'
 
 const now=()=>performance.now()
@@ -30,11 +31,9 @@ export class RoomLink{
         return {leader:this.leader,term:this.term,reserved:reserved?.length?reserved:undefined,
           waitMs:this.waitUntil===undefined?undefined:Math.max(0,Math.ceil(this.waitUntil-time))}
       },
-      live:()=>this.active,
+      live:()=>this.active||this.staging||this.loading,
       stable:()=>{
-        if(!this.active||this.rejoining||this.election||!this.latest||!this.mesh.roster.has(this.leader))return false
-        const gate=this.latest.handover.gate
-        if(gate&&!gate.final&&!gate.ready)return false
+        if(!this.played||!this.active||this.rejoining||this.election||!this.latest||!this.mesh.roster.has(this.leader))return false
         // A reserved seat has an AI stand-in and no peer to negotiate
         // with. Its owner will change the directory epoch on returning.
         const online=this.latest.handover.members.filter(([,,held])=>!held)
@@ -42,7 +41,6 @@ export class RoomLink{
       },
       welcome:m=>this.welcome(m),
       peers:m=>this.peers(m),
-      locked:term=>this.locked(term),
       open:id=>this.open(id),
       resync:id=>this.room?.resync(id),
       message:(id,m)=>this.message(id,m),
@@ -59,7 +57,21 @@ export class RoomLink{
       this.stop()
     }
     this.offline=()=>{
-      if(!this.latest||this.closed||this.mesh.suspended)return
+      if(this.closed||this.mesh.suspended||!this.id)return
+      if(!this.played){
+        if(this.loading){
+          this.abortStart()
+          const n=this.mesh.roster.size
+          this.events.loading?.({mapId:this.rules.mapId,done:0,total:n*(n-1)/2,offline:true})
+        }
+        this.clearStart()
+        this.room?.dispose()
+        this.room=this.latest=null
+        this.active=false
+        this.mesh.suspend()
+        return
+      }
+      if(!this.latest)return
       // A locally disconnected referee must not continue an isolated
       // simulation while the connected peers elect its successor.
       for(const key of this.mesh.links.keys())this.mesh.send(key,{type:'dropped'})
@@ -84,17 +96,17 @@ export class RoomLink{
     window.addEventListener('pagehide',this.hide)
     window.addEventListener('offline',this.offline)
     window.addEventListener('online',this.online)
-    this.timer=setInterval(()=>this.check(),250)
+    this.timer=setInterval(()=>this.check(),125)
     this.mesh.start()
   }
   welcome(m){
     this.id=m.id
-    if(!this.played&&Number.isSafeInteger(m.waitMs)){
-      this.waitUntil=Math.min(this.waitUntil??Infinity,now()+Math.max(0,Math.min(ROOM_WAIT_MS,m.waitMs)))
-      if(this.room?.waiting)this.room.waitUntil=this.waitUntil
-    }
     if(m.paid?.length)this.paid=m.paid
     if(m.nickname)this.config.name=m.nickname
+    if(!this.played&&!m.live){
+      this.waitUntil=Math.min(this.waitUntil??Infinity,now()+Math.max(0,Math.min(ROOM_WAIT_MS,m.waitMs??ROOM_WAIT_MS)))
+      return
+    }
     if(this.latest||this.room){
       // A referee that lost its connection may be last to learn about
       // a completed election. Its local copy marked the new leader as
@@ -112,7 +124,7 @@ export class RoomLink{
       }
       if(this.room){
         this.mesh.declare(this.term)
-        if(!this.room.waiting&&m.waitMs>0)this.mesh.launch(this.term,[...this.mesh.roster])
+        if(this.played&&!m.live)this.mesh.signal({type:'running',term:this.term})
         if(this.backups.plan)this.publish(this.backups.plan)
       }
       // The directory may point to a provisional successor while a fast
@@ -128,18 +140,27 @@ export class RoomLink{
     }
     this.term=m.term
     this.leader=m.leader
-    if(this.id===this.leader){
-      this.waitUntil??=now()+ROOM_WAIT_MS
-      this.room=PeerRoom.create(this.config,this,this.waitUntil)
-      this.admit(this.id,this.config)
-    }
   }
   peers(m){
     this.directory={term:m.term,leader:m.leader}
-    if(this.room?.waiting){
-      if(m.started&&m.leader===this.id)this.locked(m.term)
-      else this.updateWaiting(now(),false)
+    if(!this.played&&!m.live){
+      const time=now()
+      const changed=this.leader!==m.leader||this.term!==m.term
+      this.leader=m.leader
+      this.term=m.term
+      this.rules=m.rules??this.rules??this.config
+      if(!m.started){
+        this.staging=true
+        if(changed)this.sealing=false
+        this.waitUntil=Math.min(this.waitUntil??Infinity,time+(m.waitMs??ROOM_WAIT_MS))
+        this.showLobby(time,true)
+      }else{
+        if(changed||!this.loading||this.id===this.leader&&!this.room)this.loadMatch()
+        else if(this.room)this.updateWaiting(time,false)
+      }
+      return
     }
+    if(this.loading&&!this.played)return
     if(this.room&&m.term<this.term&&m.leader===this.id){
       // The directory may have seen our claim just before the old socket
       // disappeared. Confirm the promotion again on its roster update.
@@ -155,6 +176,45 @@ export class RoomLink{
       this.leader=m.leader
       if(this.mesh.has(this.leader))this.open(this.leader)
     }
+  }
+  showLobby(time,force=false){
+    if(!this.staging||this.closed||this.mesh.suspended)return
+    const seconds=Math.max(0,Math.ceil((this.waitUntil-time)/1000))
+    const seats=[...this.mesh.roster].map(key=>({
+      id:this.mesh.slots[key],name:this.mesh.names[key],host:this.leader===key,self:key===this.id
+    }))
+    const host=this.id===this.leader
+    if(host&&(!seconds||seats.length===ROOM_SIZE||this.sealing)&&time>=(this.nextSeal??0))this.launch(time)
+    if(!force&&seconds===this.shownSeconds)return
+    this.shownSeconds=seconds
+    const {mapId,roundCount,difficulty}=this.rules
+    this.events.waiting?.({mapId,roundCount,difficulty,seats,seconds,host,code:this.config.room,pending:this.sealing})
+  }
+  launch(time=now()){
+    if(!this.staging||this.closed||this.id!==this.leader||this.mesh.suspended||time<(this.nextSeal??0))return false
+    this.sealing=true
+    this.nextSeal=time+2500
+    this.mesh.launch(this.term,[...this.mesh.roster])
+    this.shownSeconds=undefined
+    return true
+  }
+  loadMatch(){
+    this.clearStart()
+    this.staging=this.sealing=this.active=false
+    this.loading=true
+    this.waitUntil=0
+    this.room?.dispose()
+    this.latest=this.room=null
+    this.backups=new BackupPlan()
+    this.hint=null
+    this.events.loading?.({mapId:this.rules.mapId,done:0,total:this.mesh.roster.size*(this.mesh.roster.size-1)/2})
+    if(this.leader===this.id){
+      this.room=PeerRoom.create(this.rules,this,0)
+      // The center already validated this seat. A new, frozen simulation
+      // has no previous in-game seat to restore, even for a returning host.
+      this.admit(this.id,{...this.config,returning:false})
+    }
+    for(const id of this.mesh.roster)if(this.mesh.has(id))this.open(id)
   }
   publish(plan){
     this.mesh.signal({type:'standbys',term:this.term,version:plan.version,ids:plan.ids})
@@ -208,7 +268,7 @@ export class RoomLink{
   enter(){
     const {name,primary,secondary,mods,armorTier,affordable,returning}=this.config
     this.mesh.send(this.leader,{type:'enter',name,primary,secondary,mods,armorTier,affordable,
-      returning:!!this.latest||returning})
+      returning:this.played||!this.loading&&returning})
   }
   connectionProgress(time){
     if(!this.id||this.room||this.active||this.mesh.suspended)return
@@ -226,12 +286,12 @@ export class RoomLink{
     const time=now()
     // An already-listed player may finish connecting after 00:00.
     // The center rejects new routes after its admission deadline.
-    if((!this.room.waiting||this.sealed||!this.mesh.roster.has(id))&&!this.room.members.has(id)&&id!==this.id){
+    if((!this.room.waiting||!this.mesh.roster.has(id))&&!this.room.members.has(id)&&id!==this.id){
       this.mesh.send(id,{type:'rejected',error:'战局已开始，仅限掉线玩家重连'})
       return
     }
     if(this.config.account&&this.mesh.names?.[id])config={...config,name:this.mesh.names[id]}
-    const result=this.room.join(id,config,time)
+    const result=this.room.join(id,config,time,this.room.waiting?this.mesh.slots[id]:undefined)
     if(result.error||result.funds){
       const reply={type:'rejected',...result}
       if(id===this.id)this.rejected(reply)
@@ -246,30 +306,98 @@ export class RoomLink{
     const gate=this.latest?.handover.gate
     if(this.room||!gate||!this.active||this.played)return
     const paths=this.paths(gate,time)
-    const ticket=gate.ticket&&paths.every((k,i)=>k||gate.ids[i]===this.id)?gate.ticket:undefined
-    const signature=gate.round+'/'+(ticket??'')+'/'+paths.join('/')
+    const ticket=gate.ticket&&gate.ticket!==this.aborted&&this.prepared===gate.round&&
+      paths.every((k,i)=>k||gate.ids[i]===this.id)?gate.ticket:undefined
+    const plan=ticket?gate.start:null
+    if(!ticket&&this.armed)this.abortStart()
+    const committed=!!plan?.committed&&this.armed?.serial===plan.serial&&this.armed.ticket===ticket
+    const signature=[gate.round,ticket,plan?.serial,committed,...paths].join('/')
     if(this.lastRow===signature&&time<this.nextRow)return
-    if(this.mesh.send(this.leader,{type:'paths',term:this.term,round:gate.round,paths,ticket})){
+    if(this.mesh.send(this.leader,{type:'paths',term:this.term,round:gate.round,paths,ticket,
+      serial:plan?.serial,committed})){
       this.lastRow=signature
       this.acknowledged=ticket
-      this.nextRow=time+1000
+      this.nextRow=time+800
     }
   }
-  locked(term){
-    if(!this.room?.waiting||term!==this.term||this.sealed||this.closed)return
-    this.sealed=true
-    this.updateWaiting(now())
+  clearStart(){
+    this.disarm()
+    this.gate=this.startSync=this.lastRow=this.prepared=this.preparingRound=null
+    this.acknowledged=this.aborted=null
   }
-  // A local start request never starts the clock. Wait for the center
-  // to seal this exact roster, then repeat all checks on fresh nonces.
-  launch(){
-    if(this.closed||this.id!==this.leader||!this.room?.waiting||this.sealed||this.sealing)return false
-    const time=now()
-    this.updateWaiting(time,false)
-    if(!this.room?.gate?.ready||this.sealed||this.sealing)return false
-    this.sealing=true
-    this.updateWaiting(time)
-    return true
+  disarm(){
+    this.cancelTimer?.()
+    this.cancelTimer=null
+    this.armed=null
+  }
+  abortStart(incoming){
+    const gate=this.latest?.handover.gate
+    if(!gate?.ticket||this.aborted===gate.ticket)return
+    if(incoming&&(incoming.ticket!==gate.ticket||incoming.round!==gate.round))return
+    this.aborted=gate.ticket
+    this.disarm()
+    this.events.loading?.({mapId:this.latest.mapId,done:gate.done,total:gate.total})
+    if(!incoming)for(const id of gate.ids)if(id!==this.id)
+      this.mesh.send(id,{type:'abortStart',ticket:gate.ticket,round:gate.round})
+    if(this.gate?.ticket===gate.ticket){
+      this.gate.ticket=null
+      this.startSync?.cancel()
+    }
+  }
+  // The authoritative simulator stays frozen until the same deadline as
+  // every other browser. No gameplay snapshot is needed to unlock locally.
+  release(armed){
+    if(this.closed||!this.loading||this.armed!==armed||this.played||now()<armed.target)return
+    const packet=this.latest,gate=packet?.handover.gate
+    if(!gate||gate.ticket!==armed.ticket||!gate.start?.confirmed||gate.start.serial!==armed.serial||
+      this.prepared!==gate.round||this.aborted===gate.ticket||
+      this.paths(gate,now()).some((key,i)=>!key&&gate.ids[i]!==this.id)||
+      this.room&&(!this.startSync?.ready(armed.serial)||!this.gate?.acknowledged(this.id)||
+        this.gate.ticket!==gate.ticket||this.gate.progress(now()).done!==gate.total)){
+      this.abortStart()
+      return
+    }
+    if(this.room&&!this.room.start())return
+    this.loading=false
+    this.disarm()
+    this.startSync=this.gate=null
+    const handover={...packet.handover}
+    delete handover.gate
+    delete handover.waitMs
+    const zero={...packet,handover}
+    this.latest=zero
+    this.lastFrame=now()
+    this.acceptWorld(zero)
+    if(this.room&&!this.closed){
+      this.mesh.signal({type:'running',term:this.term})
+      this.startClock()
+    }
+  }
+  prepareStart(packet,slot){
+    const gate=packet.handover.gate
+    if(!gate||!this.loading)return
+    if(this.armed&&(this.armed.ticket!==gate.ticket||this.armed.serial!==gate.start?.serial||!gate.start?.committed))
+      this.disarm()
+    const target=gate.start?.targets[gate.ids.indexOf(this.id)]
+    const scheduled=gate.start?.committed&&this.aborted!==gate.ticket
+    this.events.loading?.({mapId:packet.mapId,done:gate.done,total:gate.total,
+      target:scheduled&&gate.start.confirmed?target:undefined,preparing:this.prepared!==gate.round})
+    if(this.preparingRound!==gate.round&&packet.handover.members.filter(([, ,held])=>!held).length===gate.ids.length){
+      this.preparingRound=gate.round
+      Promise.resolve().then(()=>this.events.prepare?.(packet,slot)).then(()=>{
+        if(this.closed||this.preparingRound!==gate.round)return
+        this.prepared=gate.round
+        this.reportPaths(now())
+      }).catch(()=>{if(!this.closed&&this.preparingRound===gate.round)this.fail('地图加载失败，请重新进入战局')})
+    }
+    if(!scheduled||this.armed||this.prepared!==gate.round)return
+    if(!Number.isFinite(target)||target-now()<120||target-now()>30000){
+      this.abortStart()
+      return
+    }
+    if(!this.room&&this.acknowledged!==gate.ticket)return
+    const armed=this.armed={ticket:gate.ticket,serial:gate.start.serial,target}
+    this.cancelTimer=scheduleAt(target,()=>this.release(armed))
   }
   updateWaiting(time,force=true){
     const room=this.room
@@ -277,63 +405,36 @@ export class RoomLink{
     this.checkingPaths=true
     try{
       room.expire(time)
-      // A route may already be in the signaling directory but still be
-      // negotiating its first channel. Never silently omit such a player.
       const live=new Set([...this.mesh.roster,...room.cursors.keys()])
-      const final=!!this.sealed
-      if(!this.gate||this.gate.final!==final||!sameRoster(this.gate.ids,live)){
-        this.gate=new MeshGate([...live].sort(),randomId(),final)
-        this.sealing=false
-        this.nextSeal=0
+      if(!this.gate||!sameRoster(this.gate.ids,live)){
+        this.clearStart()
+        this.gate=new MeshGate([...live].sort(),randomId(),true)
+        this.startSync=new StartSync(this.id,this.gate.ids,this.gate.round)
         force=true
       }
       const gate=this.gate
+      this.startSync.probe(time,(id,msg)=>{
+        if(!this.mesh.has(id))return
+        const sent=now()
+        if(this.mesh.send(id,msg))return sent
+      })
       gate.record(this.id,gate.round,this.paths(gate,time),time)
       const progress=gate.progress(time)
-      const full=room.cursors.size===ROOM_SIZE
-      const ready=progress.done===progress.total&&sameRoster(gate.ids,room.cursors)&&sameRoster(gate.ids,this.mesh.roster)
-      const due=full||time>=room.waitUntil
-      // Every participant must have seen the all-connected snapshot.
-      // Losing or replacing a path invalidates all acknowledgements.
-      if(ready&&final&&(live.size===1||gate.acknowledged(this.id))){
-        if(!room.start())return
-        this.gate=this.waitUntil=undefined
-        this.sealing=false
-        room.broadcast(time)
-        this.startClock()
-        return
-      }
-      if(ready&&final)gate.ticket??=randomId()
+      const full=progress.done===progress.total&&sameRoster(gate.ids,room.cursors)&&sameRoster(gate.ids,this.mesh.roster)
+      if(full)gate.ticket??=randomId()
       else gate.ticket=null
-      if(due&&ready)this.sealing=true
-      if(ready&&this.sealing&&!final&&time>=this.nextSeal){
-        this.nextSeal=time+3000
-        this.mesh.launch(this.term,gate.ids)
-      }
-      const pending=due||final||!!this.sealing
+      const ready=full&&this.prepared===gate.round&&gate.acknowledged(this.id)
+      const start=this.startSync.update(time,ready?gate.ticket:null)
       const previous=room.gate
-      room.gate={...progress,ready,pending,ticket:gate.ticket??undefined}
-      if(force||time>=this.nextRoster||previous?.ready!==ready||previous?.pending!==pending||
-        previous?.done!==progress.done||previous?.ticket!==room.gate.ticket||previous?.counts.join()!==progress.counts.join()){
-        this.nextRoster=time+2000
+      room.gate={...progress,ready:full,ticket:gate.ticket??undefined,start}
+      if(force||time>=this.nextRoster||previous?.ready!==full||previous?.ticket!==room.gate.ticket||
+        previous?.start?.serial!==start?.serial||previous?.start?.committed!==start?.committed||
+        previous?.start?.confirmed!==start?.confirmed||
+        previous?.done!==progress.done||previous?.counts.join()!==progress.counts.join()){
+        this.nextRoster=time+1200
         room.broadcast(time)
       }
     }finally{this.checkingPaths=false}
-  }
-  showWaiting(time){
-    const packet=this.latest
-    if(!this.active||this.played||!packet||this.waitUntil===undefined)return
-    const seconds=Math.max(0,Math.ceil((this.waitUntil-time)/1000))
-    if(this.shownFrame===packet&&this.shownSeconds===seconds)return
-    this.shownFrame=packet
-    this.shownSeconds=seconds
-    const gate=packet.handover.gate
-    const seats=packet.handover.members.map(([key,id,held])=>({
-      id,name:packet.players[id].name,held:!!held,host:key===this.leader,self:key===this.id,
-      links:gate?.counts[gate.ids.indexOf(key)]??0
-    }))
-    this.events.waiting?.({seconds,seats,gate,code:this.config.room,mapId:packet.mapId,
-      roundCount:packet.roundCount,difficulty:packet.difficulty,host:this.leader===this.id&&!!this.room})
   }
   rejected(m){
     if(m.funds)this.events.receive({type:'funds',cost:m.funds})
@@ -341,9 +442,21 @@ export class RoomLink{
   }
   message(id,m){
     if(this.closed)return
+    if(m.type==='syncPing'){
+      const received=now()
+      if(this.loading&&id===this.leader&&typeof m.round==='string'&&m.round.length===32&&Number.isSafeInteger(m.seq))
+        this.mesh.send(id,{type:'syncEcho',round:m.round,seq:m.seq,received,replied:now()})
+      return
+    }
+    if(m.type==='syncEcho')return this.startSync?.echo(id,m,now())
+    if(m.type==='abortStart'){
+      if(this.loading&&this.latest?.handover.gate?.ids.includes(id))this.abortStart(m)
+      return
+    }
     if(m.type==='paths'){
-      if(this.room?.waiting&&this.room.cursors.has(id)&&m.term===this.term&&this.mesh.has(id))
-        this.gate?.record(id,m.round,m.paths,now(),m.ticket)
+      if(this.room?.waiting&&this.room.cursors.has(id)&&m.term===this.term&&this.mesh.has(id)&&
+        this.gate?.record(id,m.round,m.paths,now(),m.ticket))
+        this.startSync?.confirm(id,m.round,m.ticket,m.serial,m.committed)
       return
     }
     if(m.type==='probe'){
@@ -373,14 +486,18 @@ export class RoomLink{
     }
     if(m.type==='left'){
       this.departed.add(id)
+      if(this.loading)this.abortStart()
       if(this.room){
         this.room.leave(id,true,now())
         this.updateWaiting(now())
       }
-      else if(id===this.leader)this.interrupt()
+      else if(id===this.leader&&this.played)this.interrupt()
       return
     }
-    if(m.type==='leader')return this.claim(id,m.term)
+    if(m.type==='leader'){
+      if(this.loading&&(id!==this.leader||m.term!==this.term))return
+      return this.claim(id,m.term)
+    }
     if(m.type==='resumed'){
       if(m.term>=this.term)this.returning.delete(id)
       return
@@ -434,11 +551,9 @@ export class RoomLink{
     if(this.closed||this.active&&this.latest&&packet.frame<=this.latest.frame)return
     const {handover:h,...world}=packet
     if(h.gate&&!validGate(h.gate,this.id))return
-    if(!this.played&&!this.room&&this.active&&this.latest?.handover.waitMs!==undefined&&h.waitMs===undefined){
-      const gate=this.latest.handover.gate
-      if(!gate?.ticket||gate.ticket!==this.acknowledged)return
-    }
-    if(!this.played&&!this.room&&h.waitMs===undefined&&this.mesh.inGame===false&&!this.acknowledged)return
+    // A packet arriving sooner than the synchronized deadline cannot
+    // release the lock, even when sent by the current referee.
+    if(!this.played&&h.waitMs===undefined&&(this.loading||this.staging||this.mesh.inGame===false))return
     if(h.waitMs!==undefined&&(this.played||packet.tick!==0||!Number.isSafeInteger(h.waitMs)||
        h.waitMs<0||h.waitMs>ROOM_WAIT_MS))return
     if(h.plan&&(!validPlan(h.plan,packet.frame,h.members)||h.plan.ids.includes(this.leader)))return
@@ -477,12 +592,16 @@ export class RoomLink{
     }
     if(h.waitMs!==undefined){
       this.active=true
-      this.waitUntil=Math.min(this.waitUntil??Infinity,this.lastFrame+h.waitMs)
+      this.prepareStart(packet,seat[1])
       this.reportPaths(this.lastFrame)
-      this.showWaiting(this.lastFrame)
       return
     }
-    this.waitUntil=this.shownFrame=undefined
+    this.acceptWorld(packet)
+  }
+  acceptWorld(packet){
+    const {handover:h,...world}=packet
+    const seat=h.members.find(([key])=>key===this.id)
+    this.waitUntil=undefined
     this.playingLeader=this.leader
     if(!this.active||!this.played){
       this.active=true
@@ -530,6 +649,10 @@ export class RoomLink{
   }
   lost(id){
     const time=now()
+    if(this.loading){
+      this.abortStart()
+      this.startSync?.lost(id)
+    }
     this.health.lost(id,time)
     this.returning.delete(id)
     this.backups.interrupted(id,time)
@@ -538,7 +661,7 @@ export class RoomLink{
       this.room.leave(id,this.departed.has(id),time)
       this.updateWaiting(time)
     }
-    else if(id===this.leader&&this.latest)this.interrupt()
+    else if(id===this.leader&&this.latest&&this.played)this.interrupt()
     else this.reportPaths(time)
   }
   interrupt(){
@@ -683,25 +806,17 @@ export class RoomLink{
     this.term++
     this.mesh.declare(this.term)
     for(const key of this.mesh.links.keys())this.mesh.send(key,{type:'leader',term:this.term})
-    if(room.waiting){
-      // A newer backup may contain more recent remaining time at the
-      // same frozen tick. Keep the deadline already observed locally.
-      room.waitUntil=this.waitUntil??room.waitUntil
-      this.sealed=!!vote.best.handover.gate?.final||!!this.mesh.inGame
-      this.updateWaiting(time)
-    }else this.startClock()
+    this.startClock()
   }
   check(){
     if(this.closed)return
     const time=now()
+    if(this.staging)return this.showLobby(time)
     if(this.room?.waiting)this.updateWaiting(time,false)
     if(!this.active&&(!this.latest||this.pendingSeat||this.rejoining))this.connectionProgress(time)
-    if(!this.played){
-      this.reportPaths(time)
-      this.showWaiting(time)
-    }
+    if(!this.played)this.reportPaths(time)
     if(this.timer&&this.active&&this.played&&this.latest&&time>=this.health.next)this.survey(time)
-    if(!this.latest&&time-this.started>18000){
+    if(!this.loading&&!this.latest&&time-this.started>18000){
       if(!this.id)return this.fail('中心服务连接超时，请检查网络后重试')
       // Once admitted to the signaling roster, connection setup may
       // outlast the entire admission window. Only an explicit exit or
@@ -711,7 +826,7 @@ export class RoomLink{
         this.events.retrying?.('暂时无法与判定玩家直连，正在自动重试。请检查网络是否允许 UDP。')
       }
     }
-    if(!this.room&&this.active&&time-this.lastFrame>5000){
+    if(this.played&&!this.room&&this.active&&time-this.lastFrame>5000){
       const old=this.mesh.links.get(this.leader)
       if(old)this.mesh.remove(this.leader,old.key)
       this.interrupt()
@@ -751,6 +866,7 @@ export class RoomLink{
   stop(quit=false){
     if(this.closed)return
     this.closed=true
+    this.clearStart()
     this.active=false
     window.removeEventListener('pagehide',this.hide)
     window.removeEventListener('offline',this.offline)
@@ -760,7 +876,7 @@ export class RoomLink{
     if(quit)for(const key of this.mesh.links.keys())this.mesh.send(key,{type:'left'})
     this.mesh.close(this.latest?.finished&&this.room?'done':quit||!this.latest?'exit':null,!!this.latest?.finished)
     this.room?.dispose()
-    this.room=this.latest=this.shownFrame=null
+    this.room=this.latest=null
     this.election=null
     this.terminal=null
     this.recent=[]

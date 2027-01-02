@@ -112,7 +112,7 @@ async function join(i,context,expected={},assembling=false){
     for(const type of ['framesent','framereceived'])ws.on(type,({payload})=>{
       const msg=JSON.parse(payload)
       signals.add(msg.type)
-      if(!['hello','welcome','peers','offer','answer','ice','dial','lead','standbys','alive','away','exit','done','launch'].includes(msg.type)||
+      if(!['hello','welcome','peers','offer','answer','ice','dial','lead','standbys','alive','away','exit','done','launch','running'].includes(msg.type)||
         /"(players|score|wallet|projectiles|damage|streak|input|balance|charges|events|journal|receipts|handover|price|yaw)":/.test(payload))
         errors.push('Non-signalling packet '+msg.type)
     })
@@ -146,7 +146,7 @@ async function join(i,context,expected={},assembling=false){
   if(beforeJoin)await beforeJoin(p,i)
   await p.click('#start')
   if(assembling){
-    await p.waitForSelector('#waitingRoom:visible,#game:visible')
+    await p.waitForSelector('#waitingRoom:visible,#battleLoading:visible,#game:visible')
     pages.push(p)
     return p
   }

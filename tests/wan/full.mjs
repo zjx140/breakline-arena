@@ -79,7 +79,11 @@ try{
       if(!overflow)assert.ok(completed.find(v=>v.index===1).parkSizes.includes(1))
       if(recover)assert.ok(completed.every(v=>v.recovered&&v.parkSizes.filter(n=>n===seats).length>=2))
       const total=field=>completed.reduce((n,x)=>n+x[field],0)
+      const spread=field=>Math.round((Math.max(...completed.map(c=>c[field]))-Math.min(...completed.map(c=>c[field])))*10)/10
+      assert.ok(completed.every(p=>p.early===0&&Number.isFinite(p.entryAt)))
       console.log('PASS',JSON.stringify({players:seats,links:total('pairs')/2,score:completed[0].score,
+        entrySpreadMs:spread('entryAt'),frameSpreadMs:spread('frameAt'),drawSpreadMs:spread('drawnAt'),
+        videoClients:completed.filter(p=>p.videoFrames>0).length,
         seconds:completed[0].seconds,recover,ended:new Date().toISOString(),
         lastEntryMs:completed.find(v=>v.index===seats).entryMs,returnMs:completed.find(v=>v.index===seats).returnMs,
         rtcBytes:total('bytes'),signalingBytes:total('signalBytes'),continued:total('continued'),

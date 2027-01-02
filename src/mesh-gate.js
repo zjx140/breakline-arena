@@ -20,7 +20,11 @@ export function validGate(gate,id){
     validKey(gate.round)&&Array.isArray(gate.counts)&&gate.counts.length===ids.length&&
     gate.counts.every(v=>Number.isInteger(v)&&v>=0&&v<ids.length)&&
     gate.total===pairCount(ids.length)&&Number.isInteger(gate.done)&&gate.done>=0&&gate.done<=gate.total&&
-    (!gate.ticket||gate.final&&gate.ready&&gate.done===gate.total&&validKey(gate.ticket))
+    (!gate.ticket||gate.final&&gate.ready&&gate.done===gate.total&&validKey(gate.ticket))&&
+    (gate.start===undefined||!!gate.ticket&&Number.isSafeInteger(gate.start?.serial)&&gate.start.serial>0&&
+      typeof gate.start.committed==='boolean'&&typeof gate.start.confirmed==='boolean'&&
+      (!gate.start.confirmed||gate.start.committed)&&Array.isArray(gate.start.targets)&&
+      gate.start.targets.length===ids.length&&gate.start.targets.every(Number.isSafeInteger))
 }
 
 export class MeshGate{

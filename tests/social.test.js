@@ -185,11 +185,42 @@ test('listings exclude private data, stale selections never create or replace a 
   assert.equal(connect(b,{returning:true}).room,next.room)
 })
 
+test('only the current owner can mark a sealed roster live and a loading handoff preserves slots',async t=>{
+  const {a,b,c,connect}=await setup(t)
+  const host=connect(a,{rules:{mapId:'canyon',difficulty:2,roundCount:1,custom:'discard-me'}})
+  const next=connect(b),last=connect(c)
+  const room=host.room,ids=[host.id,next.id,last.id]
+  const lobby=last.log.at(-1)
+  assert.equal(lobby.rules.mapId,'canyon')
+  assert.equal(lobby.rules.custom,undefined)
+  assert.deepEqual(ids.map(id=>lobby.slots[id]),[0,5,1])
+  host.put({type:'running',term:1})
+  assert.equal(room.live,false)
+  host.put({type:'launch',term:1,ids})
+  last.put({type:'running',term:1})
+  assert.equal(room.live,false)
+  host.put({type:'exit'})
+  assert.equal(room.leader,next.id)
+  assert.equal(room.term,2)
+  assert.equal(room.lineup[next.id],5)
+  assert.equal(last.log.at(-1).slots[last.id],1)
+  next.put({type:'running',term:1})
+  assert.equal(room.live,false)
+  next.put({type:'running',term:2})
+  assert.equal(room.live,true)
+  assert.equal(last.log.at(-1).live,true)
+})
+
 test('signaling refuses relay requests, relayed candidates, and game packets even in the same room',async t=>{
   const {a,b,c,connect}=await setup(t)
   const host=connect(a),peer=connect(b),other=connect(c,{room:'ELSE'})
   const link=token(16)
   const route={to:peer.id,link}
+  const lobbyMessages=peer.log.length
+  host.put({type:'dial',to:peer.id})
+  host.put({...route,type:'ice',candidate:'candidate:1 1 udp 2 192.0.2.1 4123 typ host'})
+  assert.equal(peer.log.length,lobbyMessages,'no negotiation before launch')
+  host.put({type:'launch',term:1,ids:[host.id,peer.id]})
   const prior=peer.log.length
   for(const type of ['bridge','relay','frame','action','input'])host.put({...route,type,data:'{}',links:[link]})
   const candidate='candidate:1 1 udp 2 192.0.2.1 4123 typ relay'

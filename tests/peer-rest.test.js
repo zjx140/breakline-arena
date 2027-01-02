@@ -11,6 +11,7 @@ test('only a complete online mesh may rest, even if there are reserved or unused
   const members=[['a',0,0],['b',5,0],['c',1,47000]]
   room.latest={handover:{members}}
   room.active=true
+  room.played=true
   mesh.roster=new Set(['a','b'])
   assert.equal(mesh.stable(),false)
   mesh.links.set('b',{dc:{readyState:'open'}})

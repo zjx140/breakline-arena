@@ -29,9 +29,9 @@ if(process.argv.includes('--lan')&&!origin)
 const artwork=new Map()
 const page=readFileSync(new URL('./index.html',import.meta.url),'utf8')
   .replace('<head>','<head><meta name="breakline-center" content="1">')
-  .replace(/data:image\/(png|webp);base64,([A-Za-z0-9+/=]+)/g,(_,format,encoded)=>{
+  .replace(/data:(image|video)\/(png|webp|mp4);base64,([A-Za-z0-9+/=]+)/g,(_,kind,format,encoded)=>{
     const url='/art/'+digest(encoded)+'.'+format
-    artwork.set(url,{type:'image/'+format,bytes:Buffer.from(encoded,'base64')})
+    artwork.set(url,{type:kind+'/'+format,bytes:Buffer.from(encoded,'base64')})
     return url
   })
 const dir=env.BREAKLINE_DATA_DIR??fileURLToPath(new URL('./.breakline/center',import.meta.url))
@@ -66,6 +66,19 @@ function handler(req,res){
   if(url.pathname==='/healthz')return res.writeHead(200,{'Content-Type':'text/plain'}).end('ok')
   const image=artwork.get(url.pathname)
   if(image){
+    if(image.type==='video/mp4'){
+      const size=image.bytes.length
+      res.setHeader('Accept-Ranges','bytes')
+      const range=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range??'')
+      if(range){
+        const start=Number(range[1]),end=range[2]?Math.min(size-1,Number(range[2])):size-1
+        if(start>=size||end<start)return res.writeHead(416,{'Content-Range':'bytes */'+size}).end()
+        res.writeHead(206,{'Content-Type':image.type,'Content-Length':end-start+1,
+          'Content-Range':'bytes '+start+'-'+end+'/'+size,'Cache-Control':'public,max-age=31536000,immutable'})
+        return res.end(image.bytes.subarray(start,end+1))
+      }
+      res.setHeader('Content-Length',size)
+    }
     res.writeHead(200,{'Content-Type':image.type,'Cache-Control':'public,max-age=31536000,immutable'})
     return res.end(image.bytes)
   }

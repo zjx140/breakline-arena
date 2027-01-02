@@ -39,11 +39,13 @@ export class PeerMesh{
     ws.onopen=()=>{
       if(this.ws!==ws&&this.next!==ws)return
       const {room,playerKey,returning}=this.config
-      const {account,primary,secondary,armorTier,mods,mapId,roundCount,difficulty,bonusRule}=this.config
+      const {account,primary,secondary,armorTier,mods}=this.config
+      const {mapId,roundCount,difficulty,bonusRule}=this.rules??this.config
       const {listed,intent,listing,friend}=this.config
-      const identity=account?{account,listed,intent,listing,friend,protocol,
-        kit:{primary,secondary,armorTier,mods},rules:{mapId,roundCount,difficulty,bonusRule}}:{key:playerKey,protocol}
-      ws.send(JSON.stringify({type:'hello',room,...identity,instance:this.instance,game:this.game,returning,watch:true,...this.events.role()}))
+      const identity=account?{account,listed,intent,listing,friend,kit:{primary,secondary,armorTier,mods}}:
+        {key:playerKey,nickname:this.config.name}
+      ws.send(JSON.stringify({type:'hello',room,...identity,protocol,rules:{mapId,roundCount,difficulty,bonusRule},
+        instance:this.instance,game:this.game,returning,watch:true,...this.events.role()}))
     }
     ws.onmessage=e=>{
       if(this.ws!==ws&&this.next!==ws)return
@@ -60,7 +62,7 @@ export class PeerMesh{
         if(m.renewAfter)this.renew=setTimeout(()=>this.connect(true),m.renewAfter)
         this.parkAfter=m.parkAfter
         this.pendingLaunch=null
-        this.inGame=!!m.started
+        this.inGame=!!m.live
         this.stableSince=0
         this.id=m.id
         this.game=m.game
@@ -83,7 +85,9 @@ export class PeerMesh{
         if(this.pendingLaunch)this.launch(this.pendingLaunch.term,this.pendingLaunch.ids)
         this.keepSeat(time()+(m.delay??m.interval))
       }else if(m.type==='peers'){
-        this.inGame=!!m.started
+        const opening=m.started&&!this.started
+        this.started=!!m.started
+        this.inGame=!!m.live
         if(m.started||m.leader!==this.id)this.pendingLaunch=null
         if(m.epoch!==this.epoch){
           this.notifySleeping()
@@ -91,18 +95,31 @@ export class PeerMesh{
           this.stableSince=0
         }
         if(m.names)this.names=m.names
+        if(m.rules)this.rules=m.rules
+        this.slots=m.slots
         this.roster=new Set(m.ids)
-        if(m.epoch){
+        this.events.peers(m)
+        if(!this.started||this.closed)return
+        if(opening){
+          // All existing lobby members enter negotiation together. Only
+          // the lower route creates the offer for each pair.
+          for(const id of m.ids)if(this.id<id)this.dial(id)
+          this.retryMissing=time()+3000
+        }else if(m.epoch){
           // Only peers that already have an awake socket initiate the
           // handshake with the newly attached socket. When a sleeper
           // returns its own attachment starts the missing handshakes.
-          if(m.attached&&m.attached!==this.id)this.dial(m.attached)
+          if(m.attached&&m.attached!==this.id){
+            // An offer sent before the other endpoint woke may be lost.
+            const pending=this.links.get(m.attached)
+            if(pending&&!pending.open&&!pending.pc.remoteDescription)this.remove(m.attached,pending.key)
+            this.dial(m.attached)
+          }
           if(m.attached===this.id)this.retryMissing=time()+6000
         }else{
           for(const id of m.ids)if(this.id<id&&!this.links.has(id))this.dial(id)
         }
-        this.events.peers(m)
-      }else if(this.roster.has(m.from)){
+      }else if(this.started&&this.roster.has(m.from)){
         if(['offer','answer','ice','dial'].includes(m.type))
           this.negotiate(m).catch(()=>this.remove(m.from,m.link))
       }
@@ -133,6 +150,7 @@ export class PeerMesh{
     this.next=null
   }
   stable(){
+    if(this.started===false)return !!this.epoch&&this.roster.has(this.id)&&!this.pendingLaunch
     return !!this.epoch&&this.roster.has(this.id)&&this.events.stable?.()&&
       [...this.roster].every(id=>id===this.id||this.has(id))
   }
@@ -183,12 +201,10 @@ export class PeerMesh{
       return this.signal({type:'launch',term,ids})
     }
     this.pendingLaunch=null
-    // Keep a steady mesh asleep when the host starts the match.
+    // Reopen signaling for actual RTC negotiation after sealing the roster.
     void api('seat',{lease:seat.lease,action:'launch',term,ids},this.config.account).then(status=>{
       if(this.parked!==seat)return
-      if(!status.ok)return this.wake(true)
-      this.inGame=true
-      this.events.locked(term)
+      this.wake(!status.ok)
     }).catch(()=>{
       if(this.parked===seat)this.wake()
     })
@@ -259,7 +275,7 @@ export class PeerMesh{
     link.local=null
   }
   dial(id){
-    if(this.closed||this.links.has(id)||!this.roster.has(id)||this.ws?.readyState!==1)return
+    if(!this.started||this.closed||this.links.has(id)||!this.roster.has(id)||this.ws?.readyState!==1)return
     if(this.id>id)return this.signal({type:'dial',to:id})
     if(this.id===id)return
     const key=randomId()

@@ -5,19 +5,40 @@ export function observeChannels(testNat=false){
   const channels=new Set()
   window.openChannelCount=()=>channels.size
   const count=window.directStats={bytes:0,keyframes:0,deltas:0,controls:0,resync:0,text:0,channels:0,stun:0,turn:0}
+  count.early=0
+  count.videoFrames=0
+  const stamp=()=>performance.timeOrigin+performance.now()
   // Capture the first transition, even if the test driver is still
   // waiting for connections and would otherwise miss an early start.
   window.addEventListener('DOMContentLoaded',()=>{
     const game=document.getElementById('game')
     if(!game)return
+    const loading=document.getElementById('battleLoading')
+    const film=document.getElementById('battleFilm')
+    if(film){
+      const videoFrame=()=>{
+        if(!loading.hidden)count.videoFrames++
+        if(!count.entry)film.requestVideoFrameCallback(videoFrame)
+      }
+      film.requestVideoFrameCallback?.(videoFrame)
+    }
+    if(loading)new MutationObserver(()=>{
+      if(!loading.hidden&&!count.loadingAt)count.loadingAt=stamp()
+    }).observe(loading,{attributes:true,attributeFilter:['hidden']})
     new MutationObserver(()=>{
       if(game.hidden||count.entry)return
+      count.entryAt=stamp()
+      requestAnimationFrame(t=>{
+        count.frameAt=performance.timeOrigin+t
+        count.drawnAt=stamp()
+      })
       const progress=document.getElementById('meshProgress')
       count.entry={links:channels.size,done:progress?.value,total:progress?.max}
     }).observe(game,{attributes:true,attributeFilter:['hidden']})
   })
   const open=RTCPeerConnection.prototype.createDataChannel
   RTCPeerConnection.prototype.createDataChannel=function(...args){
+    if(!count.entry&&document.getElementById('battleLoading')?.hidden)count.early++
     // For the private NAT lab only, use the binding service on its own
     // simulated WAN. ICE checks, candidates, DTLS and SCTP are all real.
     if(testNat===true||testNat==='full')this.setConfiguration({iceServers:[
@@ -38,11 +59,18 @@ export function observeChannels(testNat=false){
       if(!(e.data instanceof ArrayBuffer)){count.text++;return}
       count.bytes+=e.data.byteLength
       const kind=new Uint8Array(e.data,0,1)[0]
-      if(kind===1)count.keyframes++
+      if(kind===1){
+        count.keyframes++
+        if(window.skipDeltaAfterFull){
+          window.skipDeltaAfterFull=false
+          window.skipDelta=true
+        }
+      }
       if(kind===2){
         count.deltas++
         if(window.skipDelta){
           window.skipDelta=false
+          count.dropped=(count.dropped??0)+1
           e.stopImmediatePropagation()
         }
       }

@@ -5,7 +5,7 @@ import {grants} from './settlement.mjs'
 import {token,digest,requireValue as check} from './accounts.mjs'
 import {InstanceBus} from './bus.mjs'
 
-const controls=new Set(['exit','away','done','standbys','lead','launch'])
+const controls=new Set(['exit','away','done','standbys','lead','launch','running'])
 const traffic=new Set(['offer','answer','ice','dial'])
 const lifetime=14000
 export const seatInterval=15000
@@ -14,7 +14,7 @@ const parkedLifetime=30000
 // clock synchronisation is needed. Full rooms retain the 15s lease cadence.
 export function seatSchedule(room,id,now=Date.now()){
   const ids=[...room.peers.keys()].sort()
-  const interval=Math.min(seatInterval,ids.length*4000)
+  const interval=room.started===false?4000:Math.min(seatInterval,ids.length*4000)
   const slot=Math.floor(ids.indexOf(id)*interval/ids.length)
   return {interval,delay:(slot-now%interval+interval)%interval||interval}
 }
@@ -27,7 +27,7 @@ const seatPin=(session,nonce)=>digest(session+':'+nonce).slice(0,32)
 function snapshot(room){
   const peers=Array.from(room.peers.values(),p=>({
     pin:p.pin,node:p.node,account:{id:p.account.id,username:p.account.username},
-    id:p.id,key:p.key,nickname:p.nickname,instance:p.instance
+    id:p.id,key:p.key,nickname:p.nickname,instance:p.instance,slot:p.slot
   }))
   return {...room,peers}
 }

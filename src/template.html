@@ -65,14 +65,9 @@
       </div>
       <div class="wait-clock">
         <span><i data-icon="timer"></i><span id="waitTimeLabel">入场倒计时</span></span>
-        <strong id="waitTime" role="timer" aria-label="开局倒计时">03:00</strong>
+        <strong id="waitTime" role="timer" aria-label="入场倒计时">03:00</strong>
       </div>
       <div class="wait-progress" aria-hidden="true"><div id="waitProgress"></div></div>
-    </div>
-    <div id="meshStatus" class="connection-meter">
-      <span id="meshLabel">正在建立直连</span>
-      <progress id="meshProgress" aria-label="全房 P2P 直连进度"></progress>
-      <b id="meshCount" role="status"></b>
     </div>
     <div class="wait-teams">
       <div class="wait-team">
@@ -87,10 +82,26 @@
     <div class="wait-actions">
       <div>
         <div class="wait-headcount" role="status"><i data-icon="lan"></i>已加入 <b id="waitCount"></b></div>
-        <p id="waitNotice">全员直连后，满 10 人或倒计时结束自动开始。</p>
+        <p id="waitNotice">满 10 人或到时开始载入，空位由 AI 补齐。</p>
       </div>
       <button type="button" id="startRoom" class="cta" hidden><i data-icon="play"></i><strong>立即开始</strong><span class="stripes"></span></button>
       <div id="waitForHost" hidden>房主可提前开始</div>
+    </div>
+  </div>
+</section>
+<section id="battleLoading" aria-label="战局载入" hidden>
+  <video id="battleFilm" data-src="data:video/mp4;base64,/*FILM*/" muted playsinline loop preload="none" disablepictureinpicture aria-hidden="true"></video>
+  <div class="load-tools">
+    <div class="brand" id="loadBrand" aria-hidden="true"></div>
+    <button id="filmToggle" type="button">暂停短片</button>
+    <button id="leaveLoading" type="button"><i data-icon="exit"></i>离开房间</button>
+  </div>
+  <div class="load-lower">
+    <div class="load-destination"><div><i data-icon="pin"></i>作战地图</div><strong id="loadMap"></strong></div>
+    <div id="meshStatus">
+      <div class="load-caption"><strong>战局载入</strong><b id="loadPercent">0%</b></div>
+      <progress id="meshProgress" aria-label="全房 P2P 直连进度" max="1" value="0"></progress>
+      <div class="load-detail"><span id="meshLabel" role="status">正在建立直连</span><span id="meshCount"></span></div>
     </div>
   </div>
 </section>

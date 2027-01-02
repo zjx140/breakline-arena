@@ -89,7 +89,11 @@ try{
       u.epoch=null
       ws.on('message',raw=>{
         const msg=JSON.parse(raw)
-        if(msg.type==='peers')u.epoch=msg.epoch
+        if(msg.type==='peers'){
+          u.epoch=msg.epoch
+          u.started=!!msg.started
+          u.live=!!msg.live
+        }
       })
       await once(ws,'open')
       const welcome=once(ws,'message',{signal:AbortSignal.timeout(4000)})
@@ -122,6 +126,11 @@ try{
       return msg.interval
     }
     const keep=u=>api(u,'/api/seat',{action:'keep',lease:u.lease,epoch:u.epoch})
+    async function phase(type,flag){
+      users[0].ws.send(JSON.stringify({type,term:1,ids:users.map(u=>u.hello.id)}))
+      for(let i=0;i<120&&!users.every(u=>u[flag]);i++)await wait(25)
+      assert.ok(users.every(u=>u[flag]),'Missing '+type+' confirmation')
+    }
     await sample('join',async()=>{
       const [host,second]=users
       await join(host)
@@ -134,6 +143,7 @@ try{
         if(history===0)assert.equal((await keep(host)).live,false,'the retired seat must stay invalid')
       }else await join(second)
       for(const u of users.slice(2))await join(u)
+      await phase('launch','started')
     })
     // Connection negotiation is the only peer-to-peer signaling carried by
     // these servers. Traffic after negotiation travels directly over RTC.
@@ -150,7 +160,10 @@ try{
       }
       await wait(320)
     }
-    await sample('ice',()=>negotiate())
+    await sample('ice',async()=>{
+      await negotiate()
+      await phase('running','live')
+    })
     await sample('standby',async()=>{
       for(let i=0;i<4;i++)users[0].ws.send(JSON.stringify({type:'standbys',term:1,version:i+1,
         ids:users.slice(1).sort((a,b)=>(i%2?1:-1)*a.hello.id.localeCompare(b.hello.id)).slice(0,2).map(u=>u.hello.id)}))

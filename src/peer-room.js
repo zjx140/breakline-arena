@@ -86,7 +86,7 @@ export class PeerRoom{
     }
     return room
   }
-  join(key,config,now){
+  join(key,config,now,reservedSlot){
     this.expire(now)
     const sim=this.sim
     const member=this.members.get(key)
@@ -104,7 +104,7 @@ export class PeerRoom{
     const book=this.books.get(key)??new RoundBook(null)
     const cost=quote(config).total
     if(!book.selected&&config.affordable===false)return {funds:cost}
-    const p=sim.join(config,book)
+    const p=sim.join(config,book,reservedSlot)
     if(!p)return {error:'房间已满'}
     this.members.set(key,{id:p.id,until:0})
     this.books.set(key,book)

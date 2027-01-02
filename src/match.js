@@ -218,11 +218,12 @@ export class Match {
       p.next=next
     }
   }
-  join(opts,book=new RoundBook()) {
+  join(opts,book=new RoundBook(),reservedSlot) {
     // A stand-in is still the original player's seat, including between rounds.
     const occupied=t=>this.players.filter(p=>p.team===t&&(!p.bot||p.takeover)).length
     const team=+(occupied(0)>occupied(1))
-    const vacancy=this.players.find(p=>p.bot&&!p.takeover&&p.team===team)
+    const vacancy=this.players.find(p=>p.bot&&!p.takeover&&
+      (reservedSlot===undefined?p.team===team:p.id===reservedSlot))
     if(!vacancy) return null
     // A spectator arriving during a break starts paying and earning next round.
     const gear=this.intermission?(book.selected??validateGear(opts)):book.begin(this.round,opts)

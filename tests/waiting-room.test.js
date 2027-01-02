@@ -7,10 +7,27 @@ import {ROOM_WAIT_MS,TEAM_POINTS} from '../src/rules.js'
 
 const flush=()=>new Promise(resolve=>queueMicrotask(resolve))
 const pathKey=(a,b)=>a===b?null:Buffer.from([a,b].sort().join('/')).toString('hex').padStart(32,'0')
-function admit(link,id,config={}){
-  link.mesh.roster.add(id)
-  link.admit(id,config)
+function assembly(ids=['host']){
+  const waiting=[],worlds=[],signals=[],loading=[],rejected=[]
+  const link=new RoomLink({room:'HOLD',roundCount:2,name:'Host'},{
+    waiting:m=>waiting.push(m),loading:m=>loading.push(m),receive:m=>worlds.push(m),
+    settle:()=>assert.fail('Unexpected settlement')})
+  const slots=Object.fromEntries(ids.map((id,i)=>[id,i%2?5+(i-1)/2:i/2]))
+  link.mesh={game:'game',roster:new Set(ids),names:Object.fromEntries(ids.map(id=>[id,id])),slots,
+    has:()=>false,path:id=>pathKey('host',id),links:new Map(),buffered:()=>0,signal(){},
+    send(id,m){if(m.type==='rejected')rejected.push(id)},launch:(term,roster)=>signals.push({term,roster})}
+  let clocks=0
+  link.startClock=()=>clocks++
+  const lobby={id:'host',leader:'host',term:1,waitMs:ROOM_WAIT_MS,ids,rules:link.config}
+  link.welcome(lobby)
+  link.peers(lobby)
+  function seal(){
+    link.peers({...lobby,started:true,waitMs:0})
+    link.mesh.has=id=>id!==link.id&&link.mesh.roster.has(id)
+  }
+  return {link,waiting,worlds,signals,loading,rejected,clocks:()=>clocks,seal}
 }
+
 function report(link,omit=()=>false){
   const gate=link.gate
   for(const id of gate.ids)if(id!==link.id){
@@ -19,25 +36,24 @@ function report(link,omit=()=>false){
   }
   link.updateWaiting(performance.now())
 }
-async function assembly(){
-  const waiting=[],worlds=[],signals=[],rejected=[]
-  const link=new RoomLink({room:'HOLD',roundCount:2},{waiting:m=>waiting.push(m),
-    receive:m=>worlds.push(m),settle:()=>assert.fail('Unexpected settlement')})
-  link.mesh={game:'game',roster:new Set(['host']),has:()=>true,path:id=>pathKey('host',id),links:new Map(),buffered:()=>0,signal(){},
-    send(id,m){if(m.type==='rejected')rejected.push(id)},launch:term=>signals.push(term)}
-  let clocks=0
-  link.startClock=()=>clocks++
-  link.welcome({id:'host',leader:'host',term:1,waitMs:ROOM_WAIT_MS})
-  await flush()
-  return {link,waiting,worlds,signals,rejected,clocks:()=>clocks}
-}
 
-test('assembly holds the first round at zero ticks and launches only once at the deadline',async()=>{
+test('the three-minute lobby has no peer room, direct links or running simulation',async()=>{
   assert.equal(ROOM_WAIT_MS,180000)
-  const {link,waiting,worlds,signals,clocks}=await assembly()
-  const room=link.room,until=room.waitUntil
+  const {link,waiting,signals,clocks,worlds,seal}=assembly()
   assert.equal(waiting[0].seconds,180)
   assert.equal(link.readyState,0)
+  assert.ok(!link.room)
+  assert.equal(link.mesh.links.size,0)
+  link.showLobby(link.waitUntil-1)
+  assert.equal(signals.length,0)
+  link.showLobby(link.waitUntil)
+  link.showLobby(link.waitUntil+1)
+  assert.equal(signals.length,1)
+  assert.equal(worlds.length,0)
+  seal()
+  await flush()
+  const room=link.room
+  assert.equal(clocks(),0)
   for(let i=0;i<500;i++)room.tick(i*350)
   room.command('host',{type:'input',life:1,fire:true},100)
   assert.deepEqual(room.sim.inputs,{})
@@ -45,100 +61,89 @@ test('assembly holds the first round at zero ticks and launches only once at the
   assert.equal(room.sim.time,ROUND_SECONDS)
   assert.deepEqual(room.sim.score,[TEAM_POINTS,TEAM_POINTS])
   assert.equal(room.sim.reports.length,0)
-  link.updateWaiting(until-1)
-  await flush()
-  assert.equal(clocks(),0)
   assert.equal(worlds.length,0)
-  link.updateWaiting(until)
-  link.updateWaiting(until+1)
-  assert.equal(link.launch(),false)
-  assert.equal(clocks(),0)
-  link.locked(1)
-  await flush()
-  assert.equal(clocks(),1)
-  assert.deepEqual(signals,[1])
-  assert.equal(worlds[0].type,'ready')
-  assert.equal(worlds[1].time,ROUND_SECONDS)
-  assert.equal(worlds[1].tick,0)
-  assert.equal(worlds[1].players.filter(p=>p.bot).length,9)
-  assert.equal(link.readyState,1)
+  link.clearStart()
 })
 
-test('manual launch is local to the referee, cannot be requested over RTC and rejects late seats',async()=>{
-  const {link,worlds,signals,rejected,clocks}=await assembly()
-  admit(link,'two',{name:'客人'})
+test('a returning lobby owner initializes a fresh seat and cannot release before the target',async()=>{
+  const {link,clocks,seal,worlds}=assembly()
+  link.config.returning=true
+  seal()
   await flush()
-  link.message('two',{type:'launch'})
-  link.message('two',{type:'action',term:1,data:{type:'launch'}})
+  await flush()
+  assert.equal(link.room.members.get('host').id,0)
+  link.updateWaiting(performance.now())
+  await flush()
+  assert.ok(link.armed?.target>performance.now())
+  const early=link.armed
+  link.release(early)
   assert.equal(clocks(),0)
+  assert.equal(worlds.length,0)
+  assert.equal(link.room.waiting,true)
+  link.clearStart()
+  link.release(early)
+  assert.equal(clocks(),0)
+})
+
+test('manual start only seals the roster, the referee cannot play at button time',async()=>{
+  const {link,signals,clocks,seal,worlds}=assembly(['host','two'])
+  link.message('two',{type:'launch'})
+  assert.equal(signals.length,0)
   const guest=new RoomLink({room:'HOLD'},{})
   guest.leader='host'
   guest.id='two'
   assert.equal(guest.launch(),false)
-  assert.equal(link.launch(),false)
-  report(link)
   assert.equal(link.launch(),true)
   assert.equal(link.launch(),false)
-  link.locked(1)
-  assert.equal(clocks(),0)
-  report(link)
-  assert.equal(clocks(),0)
-  report(link)
+  assert.deepEqual(signals,[{term:1,roster:['host','two']}])
+  assert.ok(!link.room)
+  seal()
+  link.admit('two',{name:'客人'})
   await flush()
-  assert.equal(worlds.filter(r=>r.type==='ready').length,1)
-  assert.deepEqual(signals,[1])
-  link.admit('late',{name:'迟到'})
-  assert.deepEqual(rejected,['late'])
-  link.lost('two')
-  link.admit('two',{returning:true})
-  assert.equal(link.room.members.get('two').id,5)
-  assert.equal(link.room.cursors.size,2)
+  report(link)
+  assert.equal(link.room.gate.done,1)
+  assert.equal(link.room.waiting,true)
+  assert.equal(worlds.length,0)
+  assert.equal(clocks(),0)
 })
 
-test('ten connected seats auto-start, a disconnected seat does not count',async()=>{
-  const {link,clocks,worlds,waiting}=await assembly()
-  for(let i=1;i<9;i++)admit(link,String(i),{name:'队员'+i})
+test('ten central seats start loading without direct channels, even perfect paths still require sync',async()=>{
+  const ids=['host',...Array.from({length:9},(_,i)=>String(i+1))]
+  const {link,signals,clocks,worlds,waiting,seal}=assembly(ids)
+  assert.equal(waiting.at(-1).seats.length,10)
+  assert.equal(signals.length,1)
+  assert.ok(!link.room)
+  seal()
+  for(const id of ids.slice(1).reverse())link.admit(id,{name:'队员'+id})
   await flush()
-  assert.equal(waiting.at(-1).seats.length,9)
-  link.lost('1')
-  link.mesh.roster.delete('1')
-  admit(link,'9',{name:'队员9'})
-  report(link)
-  await flush()
-  assert.equal(waiting.at(-1).seats.filter(p=>!p.held).length,9)
-  assert.equal(clocks(),0)
-  admit(link,'1',{name:'队员1',returning:true})
   report(link,(id,other)=>id==='8'&&other==='9')
   assert.equal(link.room.gate.done,44)
   assert.equal(link.room.gate.total,45)
-  assert.equal(link.sealing,false)
   assert.equal(clocks(),0)
   report(link)
-  assert.equal(link.sealing,true)
-  link.locked(1)
-  report(link,(id,other)=>id==='9'&&other==='8')
-  assert.equal(clocks(),0)
+  assert.ok(link.room.gate.ticket)
   report(link)
-  assert.equal(clocks(),0)
   assert.equal(link.room.gate.done,45)
-  report(link)
-  await flush()
-  assert.equal(clocks(),1)
-  assert.equal(worlds.at(-1).players.filter(p=>p.bot).length,0)
-  assert.equal(worlds.at(-1).round,1)
+  assert.equal(link.room.gate.start,undefined)
+  assert.equal(clocks(),0)
+  assert.equal(worlds.length,0)
+  assert.equal(link.room.members.get('1').id,5)
+  assert.equal(link.room.members.get('2').id,1)
+  assert.equal(link.room.sim.players.filter(p=>p.bot).length,0)
 })
 
-test('handover preserves waiting time and absent seats are not billed on start',async()=>{
-  const {link}=await assembly()
-  admit(link,'two',{name:'队友'})
+test('handover preserves frozen state and absent seats are not billed on start',async()=>{
+  const {link,seal}=assembly(['host','two','three'])
+  seal()
+  link.admit('two',{name:'队友'})
   await flush()
   const previous=link.latest
-  admit(link,'three',{name:'新队友'})
+  link.admit('three',{name:'新队友'})
   await flush()
   assert.ok(PeerRoom.compatible(link.latest,previous,'two','host'))
   const frame=structuredClone(link.latest)
   const room=PeerRoom.resume(frame,link,100000,12345)
-  assert.equal(room.waitUntil,100000+frame.handover.waitMs-12345)
+  assert.equal(room.waitUntil,100000)
   room.attach('two',100000)
   room.leave('host',true,100000)
   room.leave('three',false,100000)
@@ -151,45 +156,33 @@ test('handover preserves waiting time and absent seats are not billed on start',
   assert.equal(room.sim.tickNumber,1)
 })
 
-test('00:00 waits for an unseated route, then for guest-to-guest traffic and fresh acknowledgements',async()=>{
-  const {link,clocks,signals,worlds}=await assembly()
-  admit(link,'two')
-  report(link)
-  const old=link.gate
-  link.mesh.roster.add('three')
-  link.room.waitUntil=performance.now()-200000
-  link.updateWaiting(performance.now())
-  assert.notEqual(link.gate.round,old.round)
-  assert.equal(link.room.gate.pending,true)
+test('00:00 waits for the entire sealed roster and rejects outdated path reports',async()=>{
+  const {link,clocks,signals,worlds,seal}=assembly(['host','two','three'])
+  link.showLobby(link.waitUntil)
+  seal()
+  link.admit('two',{name:'Two'})
   assert.equal(link.room.gate.ready,false)
   assert.equal(link.launch(),false)
   assert.equal(clocks(),0)
-  assert.deepEqual(signals,[])
-  admit(link,'three')
+  assert.equal(signals.length,1)
+  link.admit('three',{name:'Three'})
   report(link,(id,other)=>id==='two'&&other==='three')
   assert.equal(link.room.gate.done,2)
   assert.equal(link.room.gate.total,3)
-  assert.equal(clocks(),0)
   assert.equal(worlds.length,0)
   assert.equal(link.room.sim.tickNumber,0)
   assert.equal(link.room.sim.time,ROUND_SECONDS)
   report(link)
-  assert.deepEqual(signals,[1])
-  link.locked(1)
-  report(link)
   const ticket=link.gate.ticket
   assert.ok(ticket)
-  assert.equal(clocks(),0)
   report(link,(id,other)=>id==='three'&&other==='two')
-  assert.equal(clocks(),0)
+  assert.equal(link.gate.ticket,null)
   report(link)
   assert.notEqual(link.gate.ticket,ticket)
-  assert.equal(clocks(),0)
-  report(link)
   await flush()
-  assert.equal(clocks(),1)
-  assert.equal(worlds.at(-1).tick,0)
-  assert.equal(worlds.at(-1).time,ROUND_SECONDS)
+  assert.equal(clocks(),0)
+  assert.equal(link.room.sim.tickNumber,0)
+  assert.equal(link.room.sim.time,ROUND_SECONDS)
 })
 
 test('a returning player waits for every live peer before requesting the held seat',()=>{

@@ -22,7 +22,8 @@ async function parked(...pages){
       assert.ok(Date.now()<until,'Signaling failed to park for '+pages.length+' players')
       await p.waitForTimeout(100)
     }
-    await p.waitForFunction(n=>window.openChannelCount()===n,pages.length-1)
+    await p.waitForFunction(n=>document.querySelector('#waitingRoom').hidden?
+      window.openChannelCount()===n-1:window.openChannelCount()===0&&document.getElementById('waitCount').textContent===n+' / 10',pages.length)
   }))
   console.log('Parked with',pages.length,'players')
 }
@@ -60,7 +61,7 @@ async function player(name,nickname,viewport,transport){
       const msg=JSON.parse(payload)
       if(msg.type==='welcome'&&event==='framereceived')p.welcomes=(p.welcomes??0)+1
       if(msg.type==='parked'&&event==='framereceived')p.parked=p.welcomes
-      if(!['hello','welcome','peers','offer','answer','ice','dial','standbys','lead','alive','away','done','exit','park','parked','launch'].includes(msg.type)||
+      if(!['hello','welcome','peers','offer','answer','ice','dial','standbys','lead','alive','away','done','exit','park','parked','launch','running'].includes(msg.type)||
           /"(players|handover|approvalKey|approval_key|password|verifier|balance|ledger|input|yaw)":/.test(payload))
         errors.push('Unexpected signaling data '+msg.type)
     })
@@ -134,15 +135,19 @@ try{
   const friendAt=Date.now()
   await action(b,'join')
   if(blocked){
+    await b.waitForSelector('#waitingRoom:visible')
     await action(c,'join')
     await c.waitForFunction(()=>document.getElementById('toast').textContent.includes('不支持 WebRTC'))
-    await b.waitForFunction(()=>document.getElementById('toast').textContent.includes('无法与判定玩家直连'),null,{timeout:30000})
+    await a.click('#startRoom')
+    await b.waitForSelector('#battleLoading:visible')
+    await b.waitForTimeout(18500)
     for(const p of [b,c])assert.ok(await p.isHidden('#game'))
     assert.equal(await b.evaluate(()=>window.directStats.deltas),0)
-    assert.ok(await b.isVisible('#joinProgress'))
-    assert.ok(await a.isDisabled('#startRoom'))
-    await b.click('[data-action="close"]')
-    await a.waitForSelector('#startRoom:enabled')
+    assert.ok(await b.isVisible('#meshProgress'))
+    assert.equal(await b.textContent('#loadPercent'),'0%')
+    assert.ok(await a.isHidden('#game'))
+    await b.click('#leaveLoading')
+    await a.waitForSelector('#game:visible')
     assert.deepEqual(errors,[])
     console.log('Both blocked ICE and missing WebRTC fail closed without a relay')
   }else{
@@ -158,6 +163,7 @@ try{
   await parked(a,b,c)
   for(const p of [a,b,c]){
     await p.waitForFunction(()=>document.querySelector('#waitCount').textContent==='3 / 10')
+    assert.equal(await p.evaluate(()=>window.directStats.channels),0)
     assert.ok(await p.isHidden('#game'))
     assert.equal(await p.locator('#waitingRoom .wait-empty').count(),7)
     assert.equal(await p.locator('#waitingRoom .wait-host').count(),1)
@@ -169,6 +175,7 @@ try{
   await shot(b,'waiting-landscape')
   assert.ok(await a.isVisible('#waitingRoom'))
   await a.click('#startRoom')
+  await Promise.all([a,b,c].map(p=>p.waitForSelector('#battleLoading:visible')))
   await Promise.all([a,b,c].map(p=>p.waitForSelector('#game:visible')))
   for(const p of [a,b,c])assert.ok(await p.isHidden('#waitingRoom'))
   await b.keyboard.down('w')
@@ -184,8 +191,15 @@ try{
     console.log('Binary RTC',stats,await p.evaluate(()=>window.directPairs()))
   }
   const frames=p=>p.evaluate(()=>window.directStats.deltas)
-  await b.evaluate(()=>{window.skipDelta=true})
-  await b.waitForFunction(()=>window.directStats.resync>0&&window.directStats.keyframes>=2)
+  // A loss immediately before a periodic keyframe repairs itself without
+  // a resync request. Drop the first delta *after* that keyframe instead.
+  const baseline=await b.evaluate(()=>{
+    window.skipDeltaAfterFull=true
+    const {keyframes,resync}=window.directStats
+    return {keyframes,resync}
+  })
+  await b.waitForFunction(({resync,keyframes})=>window.directStats.dropped===1&&
+    window.directStats.resync>resync&&window.directStats.keyframes>=keyframes+2,baseline)
   const beforeReset=await frames(b)
   await b.waitForFunction(n=>window.directStats.deltas>n+8,beforeReset)
   if(resting){
