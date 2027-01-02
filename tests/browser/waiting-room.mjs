@@ -8,6 +8,9 @@ import {once} from 'node:events'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright-core'
 import {ROOM_WAIT_MS} from '../../src/rules.js'
+import {startRun,interruptible,browserOptions,finishBrowser} from '../qa/run.mjs'
+import {recordRegistration} from '../wan/receipt.mjs'
+import {localServerEnv} from '../../scripts/qa-env.mjs'
 
 const timed=process.argv.includes('--timeout')
 const remote=process.argv.find(v=>v.startsWith('--url='))?.slice(6)
@@ -17,6 +20,8 @@ const dir=await mkdtemp(resolve('.qa/assembly-'))
 const code=randomBytes(4).toString('hex').toUpperCase()
 const errors=[]
 let server,stopped,browser,origin=remote
+let qa
+const interrupt=interruptible(()=>browser?.close())
 const display=p=>p.textContent('#waitTime').then(text=>text.split(':').reduce((a,n)=>a*60+Number(n),0))
 const roster=(p,count)=>p.waitForFunction(n=>!document.getElementById('waitingRoom').hidden&&
   document.getElementById('waitCount').textContent===n+' / 10',count)
@@ -40,6 +45,7 @@ const inspect=async(p,where)=>{
   console.log(where,info.time,info.count)
 }
 async function client(index,name,width,height){
+  interrupt.check()
   const p=await browser.newPage({viewport:{width,height}})
   p.setDefaultTimeout(25000)
   p.on('pageerror',e=>errors.push(e.message))
@@ -47,9 +53,11 @@ async function client(index,name,width,height){
     const m=JSON.parse(payload)
     if(m.type==='welcome'&&!p.deadline)p.deadline=Date.now()+m.waitMs
   }))
+  const username=qa?qa.login(index):'pre'+index+code
   const register=await p.request.post(origin+'/api/register',{headers:{Origin:origin},
-    data:{username:'pre'+index+code,nickname:name,password:randomBytes(24).toString('hex')}})
+    data:{username,nickname:name,password:randomBytes(24).toString('hex')}})
   assert.equal(register.status(),200)
+  if(qa)await recordRegistration(register,origin,username,name,qa.receipt(index))
   await p.addInitScript(({code,index})=>localStorage.setItem('breakline-v1',JSON.stringify({
     music:false,muted:true,quality:0,matchMode:1,lastRoom:code,listed:true,
     mapId:index?'harbor':'canyon',roundCount:index?2:1
@@ -60,15 +68,16 @@ async function client(index,name,width,height){
 }
 try{
   if(!origin){
-    server=spawn(process.execPath,['server.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
-      env:{...process.env,PORT:'0',BREAKLINE_HOST:'127.0.0.1',BREAKLINE_DATA_DIR:dir,
-        BREAKLINE_ORIGIN:'',BREAKLINE_TLS_KEY:'',BREAKLINE_TLS_CERT:''}})
+    server=spawn(process.execPath,[process.argv.includes('--cluster')?'tests/cloud-host.mjs':'server.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
+      env:{...localServerEnv(process.argv.includes('--cluster')),PORT:'0',BREAKLINE_HOST:'127.0.0.1',
+        BREAKLINE_DATA_DIR:dir,BREAKLINE_ORIGIN:''}})
     stopped=once(server,'exit')
     const [line]=await once(server.stdout,'data',{signal:AbortSignal.timeout(15000)})
     origin=line.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
   }
   console.log('Waiting room QA',dir)
-  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
+  qa=startRun(remote||(process.argv.includes('--cluster')&&origin),code,['蓝锋先锋','赤焰一号','晴空'])
+  browser=await chromium.launch({...browserOptions(),channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
   const host=await client(0,'蓝锋先锋',1280,800)
   const guest=await client(1,'赤焰一号',390,844)
   const late=await client(2,'晴空',840,460)
@@ -144,6 +153,5 @@ try{
   assert.deepEqual(errors,[])
   console.log('PASS shared deadline, host succession, no early charge, role control and late join rejection')
 }finally{
-  await browser?.close()
-  if(server){server.kill();await stopped}
+  await finishBrowser({browser,server,stopped,qa,interrupt})
 }

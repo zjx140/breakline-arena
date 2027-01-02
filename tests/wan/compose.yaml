@@ -1,7 +1,5 @@
-name: breakline-wan-qa
 x-browser: &browser
-  image: breakline-wan-client
-  build: .
+  image: "${QA_CLIENT_IMAGE:?run npm run test:wan}"
   shm_size: 256m
   security_opt:
     - no-new-privileges:true
@@ -17,6 +15,8 @@ services:
       URL: "${QA_URL:?set QA_URL to the HTTPS test deployment}"
       CODE: "${QA_CODE:?set QA_CODE to an unused 8 character room}"
       ROLE: first
+      SEAT: "1"
+      QA_LOGIN: "${QA_FIRST:?use the managed test runner}"
       ROUNDS: "${QA_ROUNDS:-1}"
   second:
     <<: *browser
@@ -28,6 +28,8 @@ services:
       URL: "${QA_URL:?set QA_URL to the HTTPS test deployment}"
       CODE: "${QA_CODE:?set QA_CODE to an unused 8 character room}"
       ROLE: second
+      SEAT: "2"
+      QA_LOGIN: "${QA_SECOND:?use the managed test runner}"
       ROUNDS: "${QA_ROUNDS:-1}"
 networks:
   first:

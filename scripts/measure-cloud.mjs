@@ -2,7 +2,7 @@
 // traffic of a room and count bytes returned by real Postgres.
 // It uses a temporary, isolated DB and synthetic data. A compressed
 // timetable samples repeated operations, not the passage of wall time.
-import {execFileSync,spawnSync} from 'node:child_process'
+import {withTestPostgres} from './qa-postgres.mjs'
 import {randomBytes} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
 import {once} from 'node:events'
@@ -20,9 +20,6 @@ const seats=Number(process.env.QA_SEATS??10)
 const recover=process.env.QA_RECOVER==='1'
 assert.ok(Number.isInteger(seats)&&seats>=2&&seats<=10)
 const interval=Math.min(15000,4000*seats)
-const password=token()
-const docker=(...args)=>execFileSync('docker',args,{windowsHide:true,encoding:'utf8',env:{...process.env,POSTGRES_PASSWORD:password},stdio:['ignore','pipe','inherit']}).trim()
-const id=docker('run','--rm','--detach','--env','POSTGRES_PASSWORD','-p','127.0.0.1::5432','--tmpfs','/var/lib/postgresql/data','postgres:17-alpine')
 let pgBytes=0,httpBytes=0
 const original=pg.Client.prototype.connect
 pg.Client.prototype.connect=function(...args){
@@ -43,13 +40,7 @@ async function api(u,path,data){
   if(!u.cookie)u.cookie=result.headers.get('set-cookie').split(';')[0]
   return JSON.parse(Buffer.from(bytes))
 }
-try{
-  const port=docker('port',id,'5432/tcp').match(/^127\.0\.0\.1:(\d+)$/)[1]
-  for(let n=0;n<40;n++){
-    if(!spawnSync('docker',['exec',id,'pg_isready','-h','127.0.0.1','-U','postgres'],{windowsHide:true,stdio:'ignore'}).status)break
-    await wait(400)
-  }
-  const url='postgres://postgres:'+password+'@127.0.0.1:'+port+'/postgres'
+async function measure(url){
   const settings={mapId:'harbor',roundCount:1,difficulty:1},kit=validateGear({})
   for(let i=0;i<seats;i++){
     const node=cloudServer({url,local:true})
@@ -249,7 +240,11 @@ try{
     console.log(JSON.stringify(info))
     if(output)writeFileSync(output,JSON.stringify(cases,null,2))
   }
-}finally{
-  for(const n of nodes){n.directory.disconnect();n.directory.bus.stop();n.server.close();await n.db.close()}
-  if(/^[0-9a-f]{64}$/.test(id))docker('stop','--timeout','3',id)
 }
+await withTestPostgres(async url=>{
+  try{await measure(url)}
+  finally{
+    pg.Client.prototype.connect=original
+    for(const n of nodes){n.directory.disconnect();n.directory.bus.stop();n.server.close();await n.db.close()}
+  }
+})

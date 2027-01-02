@@ -1,4 +1,5 @@
 import {observeChannels} from './observe.mjs'
+import {submitRegistration} from './receipt.mjs'
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 import {networkInterfaces} from 'node:os'
@@ -8,7 +9,8 @@ import {chromium} from 'playwright-core'
 
 // Each service has its own bridge. Use a real browser and the public URL,
 // with no RTC stubs, modified clocks or server-side test endpoints.
-const {URL:origin,ROLE:role,CODE:code}=process.env
+const {URL:origin,ROLE:role,CODE:code,QA_LOGIN:username}=process.env
+assert.match(username??'',/^qa[a-f0-9]{22}$/,'Start this client through the managed WAN test runner')
 const rounds=Number(process.env.ROUNDS||1)
 const seats=Number(process.env.SEATS||2),index=Number(process.env.SEAT||0)
 const multi=process.env.TEST_NAT==='multi',recover=process.env.RECOVER==='1'
@@ -108,11 +110,11 @@ try{
   await page.click('#profile')
   await page.click('[data-action=register]')
   const pass=randomBytes(20).toString('hex')
-  await page.fill('#account-username',role+code)
+  await page.fill('#account-username',username)
   await page.fill('#account-nickname',name)
   await page.fill('#account-password',pass)
   await page.fill('#account-confirm',pass)
-  await page.click('#account-form button[type=submit]')
+  await submitRegistration(page,origin,username,name,'/tmp/breakline-registration.json')
   await page.waitForSelector('#profile[data-auth=in]')
   console.log(role,'signed in')
   if(first){
@@ -242,8 +244,11 @@ try{
   assert.ok(signalBytes<stats.bytes/10)
   // A new browser, with no cookie jar or local storage, must see the
   // very same cloud balance and match when signing back in.
+  // Spread the post-match checks so ten clients do not contend for
+  // the same instance's four password verification slots at once.
+  if(multi)await wait((index-1)*300)
   const fresh=await browser.newContext()
-  const response=await fresh.request.post(origin+'/api/login',{headers:{Origin:origin},data:{username:role+code,password:pass}})
+  const response=await fresh.request.post(origin+'/api/login',{headers:{Origin:origin},data:{username,password:pass}})
   assert.equal(response.status(),200)
   countRequest('/api/login')
   const saved=await response.json()

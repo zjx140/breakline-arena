@@ -135,11 +135,21 @@ BREAKLINE_TLS_KEY=D:/Certificates/privkey.pem
 
 估算流量可运行 `npm run measure:cloud`。用环境变量 `QA_SEATS` 指定 2 至 10 名玩家，默认 10。设置 `QA_RECOVER=1` 时还会模拟一名队员断线、其余玩家重新休眠、原队员重返原场的流程。脚本使用临时 PostgreSQL，计算一场 5 分钟、玩家全部直连且已有 20 场记录时的数据库出站数据量。重复心跳按采样次数折算，包含入场、协商和结算，查看摘要与详细战报的冷、热缓存开销单列。数值不包含 TLS 额外开销，也不等同于 Neon 控制台账单。估算游玩时长时还需检查 Vercel 请求数、活动 CPU、内存、CDN 下载及 Neon 计算时间和实际剩余存储。
 
-公网验收请使用专用试玩环境。下列命令会创建测试账号、产生流量并写入该环境的战绩。`QA_URL` 使用 HTTPS 地址，末尾不加斜杠。三浏览器测试直接使用站点配置。满房测试会创建十一个独立的 Docker 网络，每个网络各有一个 Chromium 和一个 NAT 网关。十个玩家需建立全部 45 对直连，另一个玩家应收到满员提示。测试自动回收该次创建的容器和网络，汇总在 `.qa/breakline-full-*.log`。
+### 公网测试与自动清理
+
+先运行 `npm run test:cleanup-guards`。它使用临时 PostgreSQL，模拟已存在的普通玩家、好友关系、混合战局、注册失败、部分完成和清理重试，核对受保护数据不变。
+
+下列公网命令会临时注册账号、产生流量并在所选站点结算。优先使用独立测试环境。在正式站运行时，脚本会先核对 HTTPS 域名所属的 Vercel 项目和团队，再检查该项目的数据库权限。默认使用 `.qa/vercel-stage/.vercel/project.json` 的绑定和已登录的 Vercel CLI。可用 `QA_VERCEL_DIR` 指向已绑定的目录，`QA_VERCEL_BIN` 指定 CLI 可执行文件。未通过检查就不会注册。数据库凭据只供本机清理进程使用，不会写入游戏网页、Docker 客户端或测试报告。
+
+自管 PostgreSQL 环境可通过本机的秘密管理工具为测试进程提供 `QA_DATABASE_URL`，同时设置 `QA_DATABASE_ORIGIN` 为与测试网址完全一致的来源。这两个变量会替代 Vercel 自动识别，请确保网址和数据库属于同一个环境。不要把连接串写在命令行、代码或 Compose 文件里。
+
+`QA_URL` 使用 HTTPS 地址，末尾不加斜杠。满房测试会建立十一个独立子网，每个子网各有一个 Chromium 和一个 NAT 网关。十名玩家需建立全部 45 对直连，另一人应收到满员提示。汇总日志保存在 `.qa/breakline-full-*.log`。
 
 ```powershell
 $env:QA_URL='https://替换为试玩地址'
 node tests/browser/online.mjs --url=$env:QA_URL
+node tests/browser/waiting-room.mjs --url=$env:QA_URL
+node tests/browser/mesh-gate.mjs --url=$env:QA_URL
 $env:QA_SEATS='10'
 npm run test:wan-full
 # 以下用不同的测试房间验证未满房时从休眠中加入和掉线重连
@@ -154,14 +164,12 @@ foreach ($count in 2,4,6) {
 **模拟网络边界**　测试浏览器与同一公网中心服务通信，使用独立测试网内只响应 STUN 地址发现的服务。每个浏览器只连接自己的虚拟局域网。网关与客户端的路由命名空间使用容器内的 `NET_ADMIN` 配置测试路由和 UDP 地址转换。不会给浏览器容器该权限，不使用主机网络。浏览器使用真实的 ICE 协商、DTLS 和 SCTP，并检查远端候选为 `srflx` 或 `prflx`。这能复现允许 UDP 打洞的多局域网场景，不代表所有运营商均能打通。若没有足够的机器资源，可改用下面的双网关测试。
 
 ```powershell
-$env:QA_CODE=[Guid]::NewGuid().ToString('N').Substring(0,8).ToUpperInvariant()
 $env:QA_ROUNDS='1'
-docker build -t breakline-qa-router -f tests/wan/Dockerfile.router tests/wan
-docker build -t breakline-wan-client tests/wan
-docker compose -f tests/wan/nat.yaml up -d --wait
-docker compose -f tests/wan/nat.yaml wait first second
-docker compose -f tests/wan/nat.yaml logs first second
-docker compose -f tests/wan/nat.yaml down
+npm run test:wan-nat
 ```
 
-单独使用 `tests/wan/compose.yaml` 将通过真实公网 STUN 测试 Docker 默认的两个隔离子网。若两个子网共用同一外部 NAT 且该网络不允许内部访问自身的映射地址，测试可能无法加入。此时检查双方 ICE 候选和游戏提示，不要将登录成功当成直连成功。
+运行 `npm run test:wan` 可通过公网 STUN 测试 Docker 默认的两个隔离子网。若两个子网共用同一外部 NAT 且该网络不允许内部访问自身的映射地址，测试可能无法加入。请使用这些入口启动测试，脚本会生成本轮专属的 Compose 项目、账号和镜像标签。
+
+**清理范围**　正常结束、断言失败或收到可捕获的退出信号时，脚本关闭测试客户端并核验本轮注册回执、账号 ID、时间、初始会话摘要、场次和参与者。确认后在同一事务中清理测试会话、战绩、比分、金币流水、未结算授权和账号。不会用昵称、前缀或注册日期批量清库。测试自建的容器、网络和镜像按本轮标识回收，保留已有数据卷、其他项目和通用基础镜像。
+
+**失败重试**　看到 `QA cleanup verified` 表示本轮数据库清理已核验。若发现外部好友、混合战局、证据缺失或数据库不可用，脚本会报错并保留 `.qa/test-runs/` 下的本轮记录。检查原因后只对该轮运行 `npm run test:cleanup -- 运行编号`。不要自行填入玩家 ID 或修改回执。断电、强制结束进程等情况可能来不及执行收尾。请保留本地运行记录直至核验完成。

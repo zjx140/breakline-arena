@@ -8,6 +8,7 @@ const url=process.env.BREAKLINE_TEST_PG
 if(!url||new URL(url).hostname!=='127.0.0.1')throw Error('需要独立的本机测试库')
 const instances=[0,1].map(()=>cloudServer({url,local:true,parkAfter:Number(process.env.QA_PARK_AFTER??1750),renewAfter:Number(process.env.QA_RENEW??5000)}))
 const page=readFileSync('index.html','utf8').replace('<head>','<head><meta name="breakline-center" content="1">')
+await instances[0].db.init()
 let api=0,sockets=0
 const host=http.createServer((req,res)=>{
   if(req.url==='/'||req.url==='/index.html'){

@@ -8,6 +8,9 @@ import {mkdir,mkdtemp} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright-core'
 import {observeChannels} from '../wan/observe.mjs'
+import {startRun,interruptible,browserOptions,finishBrowser} from '../qa/run.mjs'
+import {recordRegistration} from '../wan/receipt.mjs'
+import {localServerEnv} from '../../scripts/qa-env.mjs'
 
 const timed=process.argv.includes('--timeout')
 const delayed=process.argv.includes('--delay')
@@ -24,7 +27,10 @@ const dir=await mkdtemp(resolve('.qa/mesh-gate-'))
 const pages=[],errors=[],launches=[]
 let browser,origin=remote,server,stopped,until
 const name=i=>'先锋'+(i+1)
+let qa
+const interrupt=interruptible(()=>browser?.close())
 async function client(i){
+  interrupt.check()
   const mobile=count===3&&i===2
   const viewport=mobile?{width:390,height:844}:i?{width:720,height:420}:{width:1280,height:800}
   const p=await browser.newPage({viewport})
@@ -42,9 +48,11 @@ async function client(i){
     })
     ws.on('framesent',({payload})=>{if(JSON.parse(payload).type==='launch')launches.push(i)})
   })
+  const username=qa?qa.login(i):'gate'+i+suffix
   const resp=await p.request.post(origin+'/api/register',{headers:{Origin:origin},
-    data:{username:'gate'+i+suffix,nickname:name(i),password:randomBytes(24).toString('hex')}})
+    data:{username,nickname:name(i),password:randomBytes(24).toString('hex')}})
   assert.equal(resp.status(),200)
+  if(qa)await recordRegistration(resp,origin,username,name(i),qa.receipt(i))
   await p.addInitScript(observeChannels)
   if(stall&&i===1)await p.route('**/art/*.mp4',route=>route.abort())
   if(stall)await p.addInitScript(slow=>{
@@ -133,14 +141,15 @@ async function assertBlocked(){
 try{
   if(!origin){
     server=spawn(process.execPath,[process.argv.includes('--cluster')?'tests/cloud-host.mjs':'server.mjs'],{
-      windowsHide:true,stdio:['ignore','pipe','inherit'],env:{...process.env,PORT:'0',BREAKLINE_HOST:'127.0.0.1',
-        BREAKLINE_DATA_DIR:dir,BREAKLINE_ORIGIN:'',BREAKLINE_TLS_KEY:'',BREAKLINE_TLS_CERT:''}})
+      windowsHide:true,stdio:['ignore','pipe','inherit'],env:{...localServerEnv(process.argv.includes('--cluster')),
+        PORT:'0',BREAKLINE_HOST:'127.0.0.1',BREAKLINE_DATA_DIR:dir,BREAKLINE_ORIGIN:''}})
     stopped=once(server,'exit')
     const [line]=await once(server.stdout,'data',{signal:AbortSignal.timeout(15000)})
     origin=line.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
   }
   console.log('Mesh gate QA',dir)
-  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
+  qa=startRun(remote||(process.argv.includes('--cluster')&&origin),code,Array.from({length:count},(_,i)=>name(i)))
+  browser=await chromium.launch({...browserOptions(),channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
   const host=await client(0)
   for(let i=1;i<count;i++)await client(i)
   if(count<10){
@@ -241,6 +250,5 @@ try{
     ...['meshCount','waitCount','waitTime','toast'].map(id=>document.getElementById(id)?.textContent)]).catch(()=>null))
   throw e
 }finally{
-  await browser?.close()
-  if(server){server.kill();await stopped}
+  await finishBrowser({browser,server,stopped,qa,interrupt})
 }

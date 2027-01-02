@@ -1,6 +1,8 @@
 import {observeChannels} from '../wan/observe.mjs'
 // Exercise the shipped page with separate cookie jars. No game debug hooks.
-// Only use --url for a disposable deployment: the test registers three users.
+import {startRun,interruptible,browserOptions,finishBrowser} from '../qa/run.mjs'
+import {submitRegistration} from '../wan/receipt.mjs'
+import {localServerEnv} from '../../scripts/qa-env.mjs'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
@@ -31,6 +33,10 @@ const remote=process.argv.find(v=>v.startsWith('--url='))?.slice(6)
 let server,stopped,origin=remote,browser
 const suffix=randomBytes(4).toString('hex'),code=suffix.toUpperCase()
 const password=randomBytes(24).toString('hex'),errors=[],clients=[]
+const names=['飞翼','夜鹰','天际']
+let qa
+const login=(name,i)=>qa?qa.login(i):name+suffix
+const interrupt=interruptible(()=>browser?.close())
 const shot=(p,file)=>p.screenshot({path:dir+'/'+file+'.jpg',quality:87})
 const pause=async p=>{
   await p.keyboard.press('p')
@@ -42,6 +48,9 @@ const exit=async p=>{
 }
 const action=(p,key)=>p.click('[data-social="'+key+'"]')
 async function player(name,nickname,viewport,transport){
+  interrupt.check()
+  const index=names.indexOf(nickname)
+  const username=login(name,index)
   const p=await browser.newPage({viewport})
   const started=Date.now()
   clients.push(p)
@@ -80,11 +89,12 @@ async function player(name,nickname,viewport,transport){
   console.log(name,'lobby ready after',Date.now()-started,'ms')
   await p.click('#friends')
   await p.click('[data-action=register]')
-  await p.fill('#account-username',name+suffix)
+  await p.fill('#account-username',username)
   await p.fill('#account-nickname',nickname)
   await p.fill('#account-password',password)
   await p.fill('#account-confirm',password)
-  await p.click('#account-form button[type=submit]')
+  if(qa)await submitRegistration(p,origin,username,nickname,qa.receipt(index))
+  else await p.click('#account-form button[type=submit]')
   await p.waitForSelector('#socialCaption:not(:empty)')
   console.log(name,'registered')
   return p
@@ -93,16 +103,17 @@ try{
   console.log('Browser QA',dir)
   if(!origin){
     server=spawn(process.execPath,[process.argv.includes('--cluster')?'tests/cloud-host.mjs':'server.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
-      env:{...process.env,PORT:'0',QA_PARK_AFTER:resting?'1750':'0',BREAKLINE_DATA_DIR:dir,BREAKLINE_ORIGIN:'',BREAKLINE_HOST:'127.0.0.1',BREAKLINE_TLS_KEY:'',BREAKLINE_TLS_CERT:''}})
+      env:{...localServerEnv(cluster),PORT:'0',QA_PARK_AFTER:resting?'1750':'0',BREAKLINE_DATA_DIR:dir,BREAKLINE_ORIGIN:'',BREAKLINE_HOST:'127.0.0.1'}})
     stopped=once(server,'exit')
     const [line]=await once(server.stdout,'data',{signal:AbortSignal.timeout(12000)})
     origin=line.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
   }else assert.match(origin,/^https:\/\/[a-z0-9.-]+$/i)
-  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
+  qa=startRun(remote||(process.argv.includes('--cluster')&&origin),code,names)
+  browser=await chromium.launch({...browserOptions(),channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
   const a=await player('Wing','飞翼',{width:1180,height:720},blocked?'blocked':'normal')
   const b=await player('Hawk','夜鹰',{width:390,height:844},blocked?'blocked':'normal')
   const c=await player('Sky','天际',{width:930,height:580},blocked?'unavailable':'normal')
-  await a.fill('#socialInput','Hawk'+suffix)
+  await a.fill('#socialInput',login('Hawk',1))
   await a.click('#socialForm button')
   await a.waitForSelector('[data-state=outgoing]')
   await action(b,'refresh')
@@ -203,10 +214,14 @@ try{
   const beforeReset=await frames(b)
   await b.waitForFunction(n=>window.directStats.deltas>n+8,beforeReset)
   if(resting){
+    // Loading reopens the lobby sockets. A renewal before the last player
+    // parks is expected and must not count as a wake during idle play.
+    await parked(a,b,c)
     const before=await frames(b),welcomes=[a,b,c].map(p=>p.welcomes)
     await b.waitForTimeout(13000)
     assert.ok(await frames(b)>before+120)
     assert.deepEqual([a,b,c].map(p=>p.welcomes),welcomes)
+    assert.ok([a,b,c].every(p=>!p.liveSocket&&p.parked===p.welcomes))
     assert.ok(welcomes[0]>=3&&welcomes[1]>=2)
     await c.evaluate(()=>window.dispatchEvent(new Event('offline')))
     await b.waitForFunction(()=>window.openChannelCount()===1)
@@ -261,6 +276,5 @@ try{
   }
   throw e
 }finally{
-  await browser?.close()
-  if(server){server.kill();await stopped}
+  await finishBrowser({browser,server,stopped,qa,interrupt})
 }

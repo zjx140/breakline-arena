@@ -1,4 +1,5 @@
 import {chromium} from 'playwright-core'
+import {localServerEnv,qaEnv} from '../../scripts/qa-env.mjs'
 import {build} from 'esbuild'
 import {readFile,mkdir,mkdtemp} from 'node:fs/promises'
 import {once} from 'node:events'
@@ -15,7 +16,7 @@ const runId=cluster?randomBytes(4).toString('hex'):''
 const errors=[],network=[],password='Game test '+randomBytes(16).toString('hex')
 async function boot(){
   server=spawn(process.execPath,[cluster?'tests/cloud-host.mjs':'server.mjs'],{windowsHide:true,stdio:['ignore','pipe','inherit'],
-    env:{...process.env,BREAKLINE_DATA_DIR:dir,PORT:String(port),BREAKLINE_ORIGIN:'',BREAKLINE_HOST:'127.0.0.1',
+    env:{...localServerEnv(cluster),BREAKLINE_DATA_DIR:dir,PORT:String(port),BREAKLINE_ORIGIN:'',BREAKLINE_HOST:'127.0.0.1',
       QA_RENEW:'15000'}})
   stopped=once(server,'exit')
   const [line]=await Promise.race([once(server.stdout,'data',{signal:AbortSignal.timeout(15000)}),stopped.then(()=>assert.fail('Account server failed'))])
@@ -118,7 +119,7 @@ const screenshot=(p,name)=>p.screenshot({path:'.qa/cloud-'+name+'.jpg',quality:9
 let a,b
 try{
   await boot()
-  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
+  browser=await chromium.launch({env:qaEnv(),channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
   a=await client()
   await a.click('#start')
   await a.waitForSelector('#account-form')

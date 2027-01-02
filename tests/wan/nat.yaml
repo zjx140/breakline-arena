@@ -1,8 +1,7 @@
 # Test-only topology. Only the two simulated routers and their LAN network
 # namespaces can change routes. No host networking, port publishing or mounts.
-name: breakline-nat-qa
 x-route: &route
-  image: breakline-qa-router
+  image: "${QA_ROUTER_IMAGE:?run npm run test:wan-nat}"
   cap_add: [NET_ADMIN]
   security_opt: [no-new-privileges:true]
 x-router: &router
@@ -23,7 +22,7 @@ x-router: &router
       iptables -t nat -A POSTROUTING -p udp -s "$$LAN" -d 192.0.2.0/24 -j SNAT --to-source "$$OUTSIDE"
       exec sleep 1800
 x-browser: &browser
-  image: breakline-wan-client
+  image: "${QA_CLIENT_IMAGE:?run npm run test:wan-nat}"
   shm_size: 256m
   security_opt: [no-new-privileges:true]
 x-config: &config
@@ -62,7 +61,7 @@ services:
     <<: *browser
     network_mode: service:lan-a
     depends_on: [router-a,discover,lan-a]
-    environment: {<<: *config, ROLE: first}
+    environment: {<<: *config, ROLE: first, SEAT: "1", QA_LOGIN: "${QA_FIRST:?use the managed test runner}"}
     healthcheck:
       test: ["CMD","test","-f","/tmp/ready"]
       interval: 2s
@@ -74,7 +73,7 @@ services:
       router-b: {condition: service_started}
       lan-b: {condition: service_started}
       first: {condition: service_healthy}
-    environment: {<<: *config, ROLE: second}
+    environment: {<<: *config, ROLE: second, SEAT: "2", QA_LOGIN: "${QA_SECOND:?use the managed test runner}"}
 networks:
   first:
     ipam: {config: [{subnet: 10.238.11.0/24}]}
