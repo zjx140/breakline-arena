@@ -1,6 +1,35 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {StartSync,clockSample} from '../src/start-sync.js'
+import {StartSync,clockSample,scheduleAt} from '../src/start-sync.js'
+
+test('early wakeups never release inputs early and abort cancels the current timer',t=>{
+  let now=100,release=0,pending
+  t.mock.method(performance,'now',()=>now)
+  t.mock.method(globalThis,'setTimeout',(callback,delay)=>pending={callback,delay})
+  t.mock.method(globalThis,'clearTimeout',timer=>{if(timer===pending)pending=null})
+  const advance=time=>{
+    const {callback}=pending
+    pending=null
+    now=time
+    callback()
+  }
+  const cancel=scheduleAt(2600,()=>release++)
+  assert.ok(pending.delay<2500)
+  advance(2574)
+  assert.ok(pending.delay>0&&pending.delay<26)
+  advance(2599.8)
+  assert.equal(release,0)
+  assert.ok(pending.delay>=1)
+  cancel()
+  assert.equal(pending,null)
+  scheduleAt(6000,()=>release++)
+  advance(5971)
+  advance(5996)
+  assert.equal(release,0)
+  advance(6000)
+  assert.equal(release,1)
+  assert.equal(pending,null)
+})
 
 const ids=['a','host','b']
 function calibration(){

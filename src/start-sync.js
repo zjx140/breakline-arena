@@ -93,15 +93,15 @@ export class StartSync{
   }
 }
 
-// A timer, not the renderer's refresh rate or a 250 ms network poll,
-// releases the input barrier. Re-check because timers may fire early.
+// Long timers can be coalesced by the OS. Leave room for two short
+// checks near the deadline, without a busy loop or a frame-rate dependency.
 export function scheduleAt(target,callback){
   let timer
   function check(){
     const left=target-performance.now()
-    if(left>0)timer=setTimeout(check,Math.max(1,Math.floor(left)))
+    if(left>0)timer=setTimeout(check,Math.max(1,Math.floor(left-(left>8?5:0))))
     else callback()
   }
-  timer=setTimeout(check,Math.max(0,Math.floor(target-performance.now())))
+  timer=setTimeout(check,Math.max(0,Math.floor(target-performance.now()-30)))
   return ()=>clearTimeout(timer)
 }
